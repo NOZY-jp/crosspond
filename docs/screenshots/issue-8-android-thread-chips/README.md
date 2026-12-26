@@ -9,15 +9,15 @@ existing `zeron-chat://open?id=…` link. The list is scoped per chat and replac
 with an empty list for chats without one, so switching chats never leaves a
 previous chat's chip behind.
 
-The demo bot conversation `chat-atlas` now carries the turns its demo thread
-ledger names (`turn-atlas-0/1/2`), so demo mode exercises the same FFI path end
-to end.
+For the emulator captures, a temporary local demo transcript fixture gave
+`chat-atlas` the answered turns its existing demo thread ledger names
+(`turn-atlas-0/1/2`); that fixture is not part of this Android-only change.
 
 All captures are from the Android emulator `Pixel_9_Pro` (API 36, x86_64,
 1280×2856 at 480 dpi), debug build, demo mode, light theme.
 
-- `before-chat-atlas.png` — the same demo transcript and thread ledger on
-  `main` before the Android call to `setBotThreads`: replies show no chips.
+- `before-chat-atlas.png` — the same demo transcript and thread ledger with the
+  Android call to `setBotThreads` disabled: replies show no chips.
 - `after-chat-atlas.png` — after the wiring: `Earlier row audit Done`,
   `Diff the two rows` (running spinner), and
   `Regression sweep for the home tree Awaiting Input` chips sit under their
@@ -38,6 +38,6 @@ adb exec-out screencap -p > after-chat-atlas.png
 Checks run on the branch:
 
 ```sh
-cargo test -p zeron-client --test demo bot_thread_chips_have_turns_in_the_demo_conversation
+cargo test -p zeron-mobile layout::tests::a_thread_chip
 cd apps/android && ./gradlew :app:testDebugUnitTest :app:assembleDebug
 ```
