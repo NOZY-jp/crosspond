@@ -1,5 +1,6 @@
 package sh.zeron.android.transcript
 
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.compose.runtime.Stable
@@ -7,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import sh.zeron.android.core.MathSettings
 import sh.zeron.android.core.TextEngine
 import uniffi.zeron_core.LayoutFrame
 import uniffi.zeron_core.LayoutListener
@@ -121,6 +123,16 @@ class TranscriptState {
             scale = textScale
             engine.setViewport(widthDp, textScale)
         }
+    }
+
+    /**
+     * Render formulas as the core's math glyphs, or as their TeX source when
+     * off. Raw glyph painting (`Canvas.drawGlyphs`) needs API 31; older
+     * phones keep the readable source fallback instead of blank placeholders.
+     */
+    fun applyMath(settings: MathSettings) {
+        val render = settings.render && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        engine.setMath(render, settings.face, settings.size.coerceIn(0, 65535).toUShort())
     }
 
     fun apply(new: LayoutFrame) {

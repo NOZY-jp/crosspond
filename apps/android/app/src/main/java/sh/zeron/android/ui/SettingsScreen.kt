@@ -41,6 +41,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import sh.zeron.android.core.AppModel
+import sh.zeron.android.core.MathSettings
 import sh.zeron.android.design.ThemeMode
 import sh.zeron.android.push.PushKind
 import sh.zeron.android.design.ZIcon
@@ -260,6 +263,8 @@ fun SettingsScreen(
         }
         section("Wallpaper")
         item { WallpaperSettings(model) }
+        section("Math")
+        item { MathSettingsSection(model) }
         section("Sessions")
         item {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
@@ -439,6 +444,55 @@ fun IconTile(
 ) {
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(container), contentAlignment = Alignment.Center) {
         ZIcon(icon, null, Modifier.size(22.dp), tint = content)
+    }
+}
+
+/** Math rendering: TeX source fallback, face and size (iOS parity). */
+@Composable
+private fun MathSettingsSection(model: AppModel) {
+    val math by model.math.collectAsState()
+    var fontOpen by remember { mutableStateOf(false) }
+    var sizeOpen by remember { mutableStateOf(false) }
+    val rows = if (math.render) 3 else 1
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+        SegmentedListItem(
+            onClick = { model.setMath(math.copy(render = !math.render)) },
+            shapes = segmentedShapes(0, rows),
+            colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+            leadingContent = { IconTile(ZIcons.Math) },
+            supportingContent = { Text("Off shows LaTeX as its source") },
+            trailingContent = { Switch(math.render, { model.setMath(math.copy(render = it)) }) },
+        ) { Text("Render math") }
+        if (math.render) {
+            Box {
+                SegmentedListItem(
+                    onClick = { fontOpen = true },
+                    shapes = segmentedShapes(1, rows),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Text) },
+                    supportingContent = { Text("${MathSettings.label(math.face)} — ${MathSettings.detail(math.face)}") },
+                ) { Text("Math font") }
+                ChoiceMenu(fontOpen, { fontOpen = false }, listOf(MenuSection("Math font", MathSettings.allFaces.map { face ->
+                    MenuChoice(
+                        label = MathSettings.label(face),
+                        selected = face == math.face,
+                        supporting = MathSettings.detail(face),
+                    ) { model.setMath(math.copy(face = face)) }
+                })))
+            }
+            Box {
+                SegmentedListItem(
+                    onClick = { sizeOpen = true },
+                    shapes = segmentedShapes(2, rows),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Sort) },
+                    supportingContent = { Text("${math.size}% of the text around it") },
+                ) { Text("Math size") }
+                ChoiceMenu(sizeOpen, { sizeOpen = false }, listOf(MenuSection("Math size", MathSettings.allSizes.map { size ->
+                    MenuChoice("$size%", selected = size == math.size) { model.setMath(math.copy(size = size)) }
+                })))
+            }
+        }
     }
 }
 

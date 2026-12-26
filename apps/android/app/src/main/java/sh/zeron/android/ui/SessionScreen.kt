@@ -131,7 +131,9 @@ fun SessionScreen(
     }
     val transcript = remember(chatId) { TranscriptState() }
     val density = LocalDensity.current.density
+    val math by model.math.collectAsState()
     DisposableEffect(chatId) {
+        transcript.applyMath(model.math.value)
         transcript.engine.attach(core, chatId)
         // Agent visuals run their scripts from the chat's host.
         model.row(chatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
@@ -153,6 +155,7 @@ fun SessionScreen(
         }
     }
 
+    LaunchedEffect(math) { transcript.applyMath(math) }
     // Composer-facing state: re-pulled on this chat's events.
     var composer by remember(chatId) { mutableStateOf(handle.composer()) }
     val workspace by model.workspace.collectAsState()
