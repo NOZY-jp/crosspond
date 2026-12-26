@@ -129,9 +129,15 @@ fun SessionScreen(
         }
         return
     }
-    val transcript = remember(chatId) { TranscriptState() }
+    // Kept across the shell's fold/unfold move between the split and phone screens (iOS keeps the session page).
+    val session = remember(chatId) {
+        model.sessionUi.acquire(chatId) {
+            SessionUi(TranscriptState(), ComposerModel(model.drafts.load(chatId)))
+        }
+    }
+    val transcript = session.transcript
     val density = LocalDensity.current.density
-    DisposableEffect(chatId) {
+    DisposableEffect(chatId, session) {
         transcript.engine.attach(core, chatId)
         // Agent visuals run their scripts from the chat's host.
         model.row(chatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
@@ -139,16 +145,17 @@ fun SessionScreen(
         model.markSeen(chatId)
         model.openChats.add(chatId)
         onDispose {
-            model.openChats.remove(chatId)
             handle.setViewAttached(false)
-            transcript.close()
             // What arrived while it was open has been seen too.
             model.markSeen(chatId)
-            // A side chat started here and left without a word: gone.
-            val unused = runCatching { handle.transcriptStatus().let { it.entryCount == 0u && it.pendingCount == 0u } && handle.composer().queue.isEmpty() }.getOrDefault(false)
-            if (model.isFreshSideChat(chatId) && unused && model.drafts.load(chatId).isEmpty() && model.row(chatId)?.preview == null) {
-                model.forgetFreshSideChat(chatId)
-                model.delete(chatId)
+            model.sessionUi.release(chatId, session) {
+                model.openChats.remove(chatId)
+                // A side chat started here and left without a word: gone.
+                val unused = runCatching { handle.transcriptStatus().let { it.entryCount == 0u && it.pendingCount == 0u } && handle.composer().queue.isEmpty() }.getOrDefault(false)
+                if (model.isFreshSideChat(chatId) && unused && model.drafts.load(chatId).isEmpty() && model.row(chatId)?.preview == null) {
+                    model.forgetFreshSideChat(chatId)
+                    model.delete(chatId)
+                }
             }
         }
     }
@@ -207,7 +214,7 @@ fun SessionScreen(
         )
     }
     // The composer's draft outlives the panel that replaces it while the agent asks.
-    val draft = remember(chatId) { ComposerModel(model.drafts.load(chatId)) }
+    val draft = session.draft
     // Text handed to this chat (a terminal's output) lands after what's typed.
     DisposableEffect(chatId) {
         model.composerSinks[chatId] = { text ->
