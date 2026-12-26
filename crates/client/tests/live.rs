@@ -1042,20 +1042,19 @@ async fn a_launch_with_no_network_dials_nothing_until_the_network_comes_back() {
 async fn an_online_launch_dials_as_soon_as_the_network_is_reported() {
     let edge = MockEdge::start().await;
     let dir = tempfile::tempdir().unwrap();
-    let start = Instant::now();
     let client = phone(&edge, dir.path());
+    // Time the report-to-dial path itself: client construction (store open,
+    // spawns) is not what this bound is about and jitters on loaded runners.
+    let start = Instant::now();
     client.set_network_online(true);
     while edge.connections() == 0 {
         assert!(start.elapsed() < Duration::from_secs(2), "never dialed");
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
     let reported = start.elapsed();
-    // The bound that matters is FIRST_REPORT_PATIENCE (1 s): a reported
-    // launch must dial well before the patience expires, but construction
-    // alone (store open, spawns) plus runner jitter can exceed a tighter
-    // bound — 266 ms was observed on a loaded CI runner with no launch-
-    // path change behind it.
-    assert!(reported < Duration::from_millis(600), "an online launch waited {reported:?}");
+    // The bound that matters is FIRST_REPORT_PATIENCE (1 s): a report must
+    // release the dial promptly rather than waiting out the patience.
+    assert!(reported < Duration::from_millis(600), "dials after an online report waited {reported:?}");
     client.shutdown();
 
     let edge = MockEdge::start().await;
