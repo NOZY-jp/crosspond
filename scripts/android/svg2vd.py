@@ -21,7 +21,9 @@ SOURCES = [
     ("", os.path.join(ROOT, "apps/android/icons/*.svg")),
 ]
 # Brand marks are drawn from path data at runtime (their own colors).
+# `fx-mark` is the Math glyph, not a brand: Settings uses it on Android.
 SKIP = re.compile(r"-mark$|-icon$")
+KEEP = {"fx-mark"}
 INHERITED = ("fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
              "fill-rule", "fill-opacity", "stroke-opacity", "opacity")
 
@@ -142,7 +144,7 @@ def main():
     for _, pattern in SOURCES:
         for svg in sorted(glob.glob(pattern)):
             name = os.path.splitext(os.path.basename(svg))[0]
-            if SKIP.search(name):
+            if SKIP.search(name) and name not in KEEP:
                 continue
             res = "zi_" + re.sub(r"[^a-z0-9]+", "_", name.lower())
             with open(os.path.join(out, res + ".xml"), "w") as fh:

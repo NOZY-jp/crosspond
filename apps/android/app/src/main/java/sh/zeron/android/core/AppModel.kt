@@ -175,6 +175,15 @@ class AppModel(private val app: Application) {
         settings.edit().putString("theme", value.mode.name).putBoolean("dynamicColor", value.dynamicColor).apply()
     }
 
+    /** How transcripts render LaTeX math (iOS parity, local to this phone). */
+    private val _math = MutableStateFlow(MathSettings.load(settings))
+    val math: StateFlow<MathSettings> = _math.asStateFlow()
+
+    fun setMath(value: MathSettings) {
+        _math.value = value
+        MathSettings.save(settings, value)
+    }
+
     /** Sessions grouped by project in place of the flat Recent list. */
     private val _groupByProject = MutableStateFlow(settings.getBoolean("groupByProject", false))
     val groupByProject: StateFlow<Boolean> = _groupByProject.asStateFlow()
