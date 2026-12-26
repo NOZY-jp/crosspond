@@ -37,6 +37,7 @@ import sh.zeron.android.design.LocalDarkTheme
 import sh.zeron.android.design.ProjectColors
 import sh.zeron.android.design.ZIcon
 import sh.zeron.android.design.ZIcons
+import sh.zeron.android.core.ActivityList
 import uniffi.zeron_core.ChatIndicator
 import uniffi.zeron_core.SessionRow
 import uniffi.zeron_core.projectColorIndex
@@ -133,14 +134,14 @@ fun statusBackgroundColor(): Color = if (LocalDarkTheme.current) Color(0xFF22D3E
 /** Live status at the trailing edge of a session row (desktop wording). */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun StatusLabel(row: SessionRow) {
+fun StatusLabel(row: SessionRow, activity: ActivityList.Decoration? = null) {
     @Composable
-    fun label(text: String, color: Color, dot: Boolean) {
+    fun label(text: String, color: Color, dot: Boolean, icon: Int? = null) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (dot) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(color))
-            } else {
-                sh.zeron.android.design.ZIcon(sh.zeron.android.design.ZIcons.Check, null, Modifier.size(15.dp), tint = color)
+            when {
+                icon != null -> sh.zeron.android.design.ZIcon(icon, null, Modifier.size(15.dp), tint = color)
+                dot -> Box(Modifier.size(7.dp).clip(CircleShape).background(color))
+                else -> sh.zeron.android.design.ZIcon(sh.zeron.android.design.ZIcons.Check, null, Modifier.size(15.dp), tint = color)
             }
             Spacer(Modifier.width(5.dp))
             Text(text, style = MaterialTheme.typography.labelLarge, color = color)
@@ -155,12 +156,19 @@ fun StatusLabel(row: SessionRow) {
         ChatIndicator.AWAITING_INPUT -> label("Input", MaterialTheme.colorScheme.primary, dot = true)
         ChatIndicator.ERRORED -> label("Failed", MaterialTheme.colorScheme.error, dot = true)
         ChatIndicator.COMPLETED, ChatIndicator.IDLE -> {
-            if (row.indicator == ChatIndicator.COMPLETED && row.unseen) {
-                label("Done", successColor(), dot = false)
-            } else if (row.unseen) {
+            when {
+                // Activity's: woken from sleep and not looked at since, the alarm.
+                activity?.woke == true -> label("Woke", MaterialTheme.colorScheme.primary, dot = false, icon = sh.zeron.android.design.ZIcons.Bell)
+                row.indicator == ChatIndicator.COMPLETED && row.unseen -> label("Done", successColor(), dot = false)
                 // No relative time at rest (issue #1019): an unseen idle row
                 // keeps only its unread dot.
-                Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                row.unseen -> Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
+                // An asleep chat's corner is its wake countdown, not a relative age.
+                activity?.wakeLabel != null -> Text(
+                    activity.wakeLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
