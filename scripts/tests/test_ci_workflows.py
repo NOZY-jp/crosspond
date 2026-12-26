@@ -558,5 +558,34 @@ class TestFlightWorkflowTests(unittest.TestCase):
         self.assertNotIn("GITHUB_RUN_NUMBER * 10", text)
 
 
+class AndroidFcmConfigTests(unittest.TestCase):
+    """The Android workflow injects optional FCM config only when the secret is set."""
+
+    def setUp(self):
+        self.workflow = spec("android.yml")
+        self.apk = self.workflow["jobs"]["apk"]
+
+    def test_the_secret_is_optional_and_passed_by_ci(self):
+        triggers = self.workflow.get("on", self.workflow.get(True))
+        secret = triggers["workflow_call"]["secrets"]["ZERON_GOOGLE_SERVICES_JSON"]
+        self.assertIs(secret["required"], False)
+        ci = spec("ci.yml")["jobs"]["android"]["secrets"]
+        self.assertIn("secrets.ZERON_GOOGLE_SERVICES_JSON", ci["ZERON_GOOGLE_SERVICES_JSON"])
+
+    def test_it_injects_only_when_configured_and_cleans_up(self):
+        steps = {step.get("name"): step for step in self.apk["steps"]}
+        inject = steps["google-services.json (optional)"]
+        self.assertIn("secrets.ZERON_GOOGLE_SERVICES_JSON", inject["env"]["GOOGLE_SERVICES_JSON"])
+        run = inject["run"]
+        self.assertIn("apps/android/app/google-services.json", run)
+        self.assertIn('if [ -z "$GOOGLE_SERVICES_JSON" ]', run)
+        self.assertIn("base64 -d", run)
+        self.assertIn('echo "ZERON_GOOGLE_SERVICES_JSON=$google_services" >> "$GITHUB_ENV"', run)
+        cleanup = steps["remove google-services.json"]
+        self.assertEqual(" ".join(cleanup["if"].split()), "always()")
+        self.assertIn("apps/android/app/google-services.json", cleanup["run"])
+        self.assertIn("apps/android/app/google-services.json", (ROOT / ".gitignore").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
