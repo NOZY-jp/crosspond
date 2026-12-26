@@ -61,8 +61,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
@@ -70,6 +72,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import sh.zeron.android.design.BotWash
 import sh.zeron.android.design.GeistMono
 import sh.zeron.android.design.ZIcon
 import sh.zeron.android.design.ZIcons
@@ -248,20 +251,33 @@ private fun AttachButton(model: ComposerModel, enabled: Boolean) {
     }
 }
 
-/** Files matching the `@query` being typed, shown above the composer. */
+/** Bots and files matching the `@query` being typed, shown above the composer:
+ * one surface, `BOTS` and `FILES` headings, washed bot avatars and file rows,
+ * like iOS `MentionSuggestions`. */
 @Composable
-fun MentionSuggestions(model: ComposerModel, search: suspend (String) -> List<FileMatch>, modifier: Modifier = Modifier) {
+fun MentionSuggestions(
+    model: ComposerModel,
+    bots: List<MentionBot> = emptyList(),
+    search: suspend (String) -> List<FileMatch>,
+    modifier: Modifier = Modifier,
+) {
     val query = model.activeQuery()?.second
-    var files by remember { mutableStateOf<List<FileMatch>>(emptyList()) }
-    LaunchedEffect(query) {
+    var candidates by remember { mutableStateOf<List<MentionCandidate>>(emptyList()) }
+    LaunchedEffect(query, bots) {
         if (query == null) {
-            files = emptyList()
+            candidates = emptyList()
             return@LaunchedEffect
         }
         delay(120)
-        files = runCatching { search(query) }.getOrDefault(emptyList()).take(5)
+        val files = runCatching { search(query) }.getOrDefault(emptyList())
+        val found = mentionCandidates(query, bots, files)
+        // File tokens step around the handles on offer, and bot tokens are
+        // never rewritten by `encode` — so the two kinds can't collide.
+        model.reserveBotHandles(found.mapNotNull { (it as? MentionCandidate.Bot)?.handle })
+        candidates = found
     }
-    AnimatedVisibility(query != null && files.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(), modifier = modifier) {
+    val shown = candidates.take(6)
+    AnimatedVisibility(query != null && shown.isNotEmpty(), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(), modifier = modifier) {
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = composerContainer(),
@@ -269,26 +285,114 @@ fun MentionSuggestions(model: ComposerModel, search: suspend (String) -> List<Fi
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         ) {
             Column(Modifier.padding(6.dp)) {
-                files.forEach { file ->
-                    val name = file.path.trimEnd('/').substringAfterLast('/')
-                    val dir = file.path.trimEnd('/').substringBeforeLast('/', "")
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { model.insertMention(file) }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ZIcon(if (file.isDir) ZIcons.Folder else ZIcons.Text, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(name, style = MaterialTheme.typography.bodyLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (dir.isNotEmpty()) {
-                                Text(dir, style = MaterialTheme.typography.bodySmall, fontFamily = GeistMono, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                var heading: String? = null
+                for (candidate in shown) {
+                    val kind = when (candidate) {
+                        is MentionCandidate.Bot -> "BOTS"
+                        is MentionCandidate.File -> "FILES"
+                    }
+                    if (kind != heading) {
+                        heading = kind
+                        Text(
+                            kind,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                letterSpacing = 0.5.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 5.dp, bottom = 3.dp),
+                        )
+                    }
+                    when (candidate) {
+                        is MentionCandidate.Bot -> Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { model.insertMention(candidate) }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(26.dp).clip(CircleShape)) {
+                                Image(
+                                    BotWash.image(candidate.id, 64),
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                            Spacer(Modifier.width(9.dp))
+                            Column {
+                                Text(
+                                    "@" + candidate.handle,
+                                    style = MaterialTheme.typography.bodyMediumEmphasized,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (candidate.detail.isNotEmpty()) {
+                                    Text(
+                                        candidate.detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = GeistMono,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        is MentionCandidate.File -> {
+                            val file = candidate.file
+                            val name = file.path.trimEnd('/').substringAfterLast('/')
+                            val dir = file.path.trimEnd('/').substringBeforeLast('/', "")
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { model.insertMention(candidate) }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ZIcon(if (file.isDir) ZIcons.Folder else ZIcons.Text, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.width(12.dp))
+                                Column {
+                                    Text(name, style = MaterialTheme.typography.bodyLargeEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (dir.isNotEmpty()) {
+                                        Text(dir, style = MaterialTheme.typography.bodySmall, fontFamily = GeistMono, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Draft handles that no active bot resolves by name, in the engine's words. */
+@Composable
+fun MentionWarningStrip(warnings: List<MentionWarning>, modifier: Modifier = Modifier) {
+    if (warnings.isEmpty()) return
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = attentionContainer(),
+        border = BorderStroke(1.dp, warningColor().copy(alpha = 0.35f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            ZIcon(ZIcons.Warning, null, Modifier.size(16.dp), tint = warningColor())
+            Spacer(Modifier.width(8.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (warning in warnings) {
+                    Text(
+                        warning.describe,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
                 }
             }
         }

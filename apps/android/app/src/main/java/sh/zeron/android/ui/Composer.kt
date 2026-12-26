@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -168,6 +169,8 @@ fun Composer(
     openModelPicker: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
+    val workspace by model.workspace.collectAsState()
+    val mentionBots = remember(workspace) { mentionBotList(workspace) }
     // The model picker lives here, not in the chips: those leave with the expanded card.
     var picker by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -297,6 +300,18 @@ fun Composer(
         }
     }
 
+    /** Hand a sent message's `@handles` to the bots it names (`MentionBots`),
+     * as iOS `CoreSessionSource.deliverMentions` does; unresolved handles
+     * come back in the host's own words. */
+    fun deliverMentions(text: String) {
+        if (handle.botMentions(text).isEmpty()) return
+        scope.launch {
+            runCatching { handle.mentionBots(text) }
+                .onSuccess { result -> result.unresolved.firstOrNull()?.let { model.toast(it.describe) } }
+                .onFailure { model.toast("Couldn't reach the bots: ${it.message ?: it}") }
+        }
+    }
+
     fun send() {
         if (!draft.hasContent) return
         if (editingId != null) {
@@ -330,6 +345,7 @@ fun Composer(
             draft.clear()
             model.drafts.save(c.chatId, "")
             error = null
+            deliverMentions(body)
             // Stop-and-send is one-shot; Queue/Steer is the person's choice.
             if (delivery == Delivery.Interrupt) {
                 sendModeState = sendModeState.forHost(hostId).afterInterrupt()
@@ -362,11 +378,26 @@ fun Composer(
         }
     }
 
+    // While an `@query` is open the suggestion list owns that token; warnings
+    // are for finished tokens (after a space or on send), so a file query like
+    // `@lay` is never called an unknown bot.
+    val mentionWarnings = remember(draft.value, editingId, mentionBots) {
+        if (editingId != null || '@' !in draft.text || draft.activeQuery() != null) emptyList()
+        else draftMentionWarnings(
+            botHandlesNotFileMentions(
+                runCatching { handle.botMentions(draft.text) }.getOrDefault(emptyList()),
+                draft.fileTokens(),
+            ),
+            mentionBots,
+        )
+    }
+
     Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
         if (c.queue.isNotEmpty()) QueuePanel(c.queue, handle, editingId, onEdit = ::beginEdit)
-        MentionSuggestions(draft, search = { q ->
+        MentionSuggestions(draft, bots = mentionBots, search = { q ->
             client.searchFiles(c.host.deviceId, c.chatId, null, q)
         })
+        MentionWarningStrip(mentionWarnings, modifier = Modifier.padding(bottom = 6.dp))
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
         }
