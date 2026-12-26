@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,10 +46,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import sh.zeron.android.core.AppModel
 import sh.zeron.android.core.DirectHost
 import sh.zeron.android.core.DirectHostBook
+import sh.zeron.android.core.DirectHostDiscovery
+import sh.zeron.android.core.canAskToPair
+import sh.zeron.android.core.discoverySubtitle
+import sh.zeron.android.core.displayTitle
+import sh.zeron.android.design.ZIcon
 import sh.zeron.android.design.ZIcons
 import uniffi.zeron_core.Connectivity
 import uniffi.zeron_core.ConnectivityState
@@ -80,13 +87,57 @@ fun DirectHostsScreen(
     var sheet by remember { mutableStateOf(initialSheet) }
     var prefill by remember { mutableStateOf(initialPaste) }
     var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    var alert by remember { mutableStateOf<HostsAlert?>(null) }
     var confirmRemove by remember { mutableStateOf<DirectHost?>(null) }
+    var discovery by remember { mutableStateOf(DirectHostDiscovery.Idle) }
+    /** The `host:port` of the discovered row being asked to pair, if any. */
+    var pairing by remember { mutableStateOf<String?>(null) }
 
     // Android 17 keeps this app off the local network until it is allowed
     // there: asked the first time this page is opened, which is the first
     // place a direct connection is wanted.
     RequestLocalNetworkOnce(model, wanted = true)
+
+    val fixture = model.launch.hostDiscovery
+    val discover: suspend () -> List<DiscoveredHost> = remember(fixture) {
+        simulatedDiscovery(fixture) { model.discoverHosts() }
+    }
+
+    fun sweep() {
+        if (discovery.scanning) return
+        discovery = DirectHostDiscovery.scanning()
+        scope.launch {
+            discovery = runCatching { discover() }.fold(
+                onSuccess = { DirectHostDiscovery.found(it) },
+                onFailure = { DirectHostDiscovery.failed(it.message ?: it.toString()) },
+            )
+        }
+    }
+
+    fun pairFound(host: DiscoveredHost) {
+        if (pairing != null || busy) return
+        if (!host.canAskToPair()) {
+            alert = HostsAlert(
+                "Pair with its string",
+                "This host is older than pairing by approval. Paste the string from its Settings → Devices.",
+            )
+            return
+        }
+        val id = "${host.host}:${host.port}"
+        pairing = id
+        scope.launch {
+            val result = model.pairWithDiscoveredHost(host)
+            pairing = null
+            result.onSuccess {
+                alert = null
+                onPaired()
+            }.onFailure { alert = HostsAlert("Couldn't pair", it.message ?: it.toString()) }
+        }
+    }
+
+    // The host book sweeps on open (issue #9): the first time this page is
+    // shown, a phone finds any hosts its tailnet or LAN answers.
+    LaunchedEffect(Unit) { sweep() }
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
@@ -141,6 +192,86 @@ fun DirectHostsScreen(
                         },
                         onRemove = { confirmRemove = host },
                     )
+                }
+            }
+
+            item { SectionLabel("On your tailnet") }
+            item {
+                val rows = 1 +
+                    (if (discovery.scanning) 1 else 0) +
+                    (if (discovery.error != null) 1 else 0) +
+                    (if (discovery.empty) 1 else 0) +
+                    discovery.hosts.size
+                var index = 0
+                Column(
+                    Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap),
+                ) {
+                    SegmentedListItem(
+                        onClick = { sweep() },
+                        shapes = segmentedShapes(index++, rows),
+                        colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                        leadingContent = { IconTile(ZIcons.Globe) },
+                        supportingContent = {
+                            Text(if (discovery.scanning) "Looking for hosts…" else "Sweep your tailnet for Crosspond hosts")
+                        },
+                        trailingContent = {
+                            if (discovery.scanning) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        },
+                    ) { Text(if (discovery.scanning) "Scanning…" else "Scan your tailnet") }
+
+                    if (discovery.scanning) {
+                        SegmentedListItem(
+                            onClick = {},
+                            shapes = segmentedShapes(index++, rows),
+                            colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                            leadingContent = { IconTile(ZIcons.Refresh) },
+                            supportingContent = { Text("Asking peers on your tailnet whether they are Crosspond hosts") },
+                        ) { Text("Looking for hosts…") }
+                    }
+
+                    discovery.error?.let { message ->
+                        SegmentedListItem(
+                            onClick = { sweep() },
+                            shapes = segmentedShapes(index++, rows),
+                            colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                            leadingContent = { IconTile(ZIcons.Warning) },
+                            supportingContent = { Text("$message · Tap to try again") },
+                        ) { Text("Couldn't sweep this tailnet") }
+                    }
+
+                    if (discovery.empty) {
+                        SegmentedListItem(
+                            onClick = {},
+                            shapes = segmentedShapes(index++, rows),
+                            colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                            leadingContent = { IconTile(ZIcons.Offline) },
+                            supportingContent = {
+                                Text("Nothing new answered. Phones have no Tailscale CLI, so a sweep here is empty — pair with the host's string instead.")
+                            },
+                        ) { Text("No new hosts") }
+                    }
+
+                    discovery.hosts.forEach { host ->
+                        val hosting = "${host.host}:${host.port}"
+                        val asking = pairing == hosting
+                        SegmentedListItem(
+                            onClick = { pairFound(host) },
+                            shapes = segmentedShapes(index++, rows),
+                            colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                            leadingContent = { IconTile(if (host.platform == "linux") ZIcons.Server else ZIcons.Laptop) },
+                            supportingContent = {
+                                Text(if (asking) "Asking the host to pair this phone…" else host.discoverySubtitle())
+                            },
+                            trailingContent = {
+                                if (asking) {
+                                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    ZIcon(ZIcons.ChevronRight, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            },
+                        ) { Text(host.displayTitle()) }
+                    }
                 }
             }
 
@@ -199,12 +330,12 @@ fun DirectHostsScreen(
         }
     }
 
-    error?.let { message ->
+    alert?.let { notice ->
         AlertDialog(
-            onDismissRequest = { error = null },
-            title = { Text("Couldn't pair") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = { error = null }) { Text("OK") } },
+            onDismissRequest = { alert = null },
+            title = { Text(notice.title) },
+            text = { Text(notice.message) },
+            confirmButton = { TextButton(onClick = { alert = null }) { Text("OK") } },
         )
     }
 
@@ -253,9 +384,9 @@ fun DirectHostsScreen(
                     busy = false
                     result.onSuccess {
                         sheet = null
-                        error = null
+                        alert = null
                         onPaired()
-                    }.onFailure { error = it.message ?: it.toString() }
+                    }.onFailure { alert = HostsAlert("Couldn't pair", it.message ?: it.toString()) }
                 }
             },
         )
@@ -270,9 +401,9 @@ fun DirectHostsScreen(
                     busy = false
                     result.onSuccess {
                         sheet = null
-                        error = null
+                        alert = null
                         onPaired()
-                    }.onFailure { error = it.message ?: it.toString() }
+                    }.onFailure { alert = HostsAlert("Couldn't pair", it.message ?: it.toString()) }
                 }
             },
         )
@@ -280,6 +411,66 @@ fun DirectHostsScreen(
 }
 
 enum class HostsSheet { Scan, Paste, Find }
+
+private data class HostsAlert(val title: String, val message: String)
+
+/**
+ * What the hosts sweep returns in a screenshot rig (`--es host-discovery`,
+ * debuggable builds): the real shared-core sweep otherwise. The delayed
+ * answers let a capture show the scanning state before it settles.
+ */
+private fun simulatedDiscovery(
+    kind: String?,
+    real: suspend () -> List<DiscoveredHost>,
+): suspend () -> List<DiscoveredHost> = when (kind) {
+    "found" -> suspend {
+        delay(400)
+        listOf(
+            DiscoveredHost(
+                name = "Studio",
+                host = "studio.tail.ts.net",
+                port = 47821.toUShort(),
+                platform = "macOS",
+                url = "https://studio.tail.ts.net:47821",
+                fingerprint = "a".repeat(64),
+            ),
+            DiscoveredHost(
+                name = "Build box",
+                host = "build-box.tail.ts.net",
+                port = 47821.toUShort(),
+                platform = "linux",
+                url = "https://build-box.tail.ts.net:47821",
+                fingerprint = "b".repeat(64),
+            ),
+        )
+    }
+    "empty" -> suspend {
+        delay(400)
+        emptyList()
+    }
+    "legacy" -> suspend {
+        delay(400)
+        listOf(
+            DiscoveredHost(
+                name = "Old box",
+                host = "old-box.tail.ts.net",
+                port = 47821.toUShort(),
+                platform = "linux",
+                url = "https://old-box.tail.ts.net:47821",
+                fingerprint = null,
+            ),
+        )
+    }
+    "error" -> suspend {
+        delay(400)
+        throw IllegalStateException("Sweep failed: the tailnet status could not be read.")
+    }
+    "loading" -> suspend {
+        delay(60_000)
+        emptyList()
+    }
+    else -> real
+}
 
 /** In use first, then by name: the row a person reaches for is at the top. */
 private fun ordered(book: DirectHostBook): List<DirectHost> =
