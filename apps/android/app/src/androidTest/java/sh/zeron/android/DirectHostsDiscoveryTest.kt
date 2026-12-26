@@ -29,6 +29,13 @@ class DirectHostsDiscoveryTest {
             if (kind != null) putExtra("host-discovery", kind)
         }
         ActivityScenario.launch<MainActivity>(intent).use { scenario ->
+            // The app model outlives activities: when this suite runs after
+            // AppLaunchSmokeTest in the same instrumentation process, the demo
+            // client is still up and `boot(signedout=true)` returns early.
+            // Leave it so the welcome path is reached whatever ran before.
+            scenario.onActivity { activity ->
+                (activity.application as ZeronApplication).model.signOut()
+            }
             compose.waitUntil(timeoutMillis = 30_000) {
                 compose.onAllNodesWithText("Connect to a computer").fetchSemanticsNodes().isNotEmpty()
             }
