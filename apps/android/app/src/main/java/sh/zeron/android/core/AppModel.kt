@@ -1065,6 +1065,37 @@ class AppModel(private val app: Application) {
     fun setSectionCollapsed(id: String, collapsed: Boolean) = attempt("collapse") { _client.value?.setSectionCollapsed(id, collapsed) }
     fun move(id: String, toSection: String?) = attempt("assign") { _client.value?.assignSection(id, toSection) }
     fun movePin(id: String, after: String?, before: String?) = attempt("move pin") { _client.value?.movePin(id, after, before) }
+
+    /**
+     * Apply a drop from Home's drag-and-drop through the shared core's
+     * positioned-pin calls (`pinSessionAt`, `placeSession`, `movePin`). A
+     * folded destination opens so the row is seen where it landed, as iOS
+     * and desktop do.
+     */
+    fun applySessionDrop(rowId: String, source: SessionDropTarget?, slot: SessionDropSlot?) {
+        val client = _client.value ?: return
+        when (val action = sessionDropAction(source, slot)) {
+            is SessionDropAction.PinAt -> attempt("pin") {
+                client.pinSessionAt(rowId, action.after, action.before)
+            }
+            is SessionDropAction.MovePin -> attempt("move pin") {
+                client.movePin(rowId, action.after, action.before)
+            }
+            is SessionDropAction.Place -> attempt("place") {
+                client.placeSession(rowId, action.sectionId, action.after, action.before)
+            }
+            SessionDropAction.Unpin -> setPinned(rowId, false)
+            SessionDropAction.None -> return
+        }
+        when (val target = slot?.target) {
+            SessionDropTarget.Pinned -> if ("pinned" in _collapsed.value) setGroupCollapsed("pinned", false)
+            is SessionDropTarget.Section -> {
+                val collapsed = _workspace.value?.front?.sections?.firstOrNull { it.id == target.id }?.collapsed == true
+                if (collapsed) setSectionCollapsed(target.id, false)
+            }
+            else -> Unit
+        }
+    }
     fun createSection(name: String): String? = try {
         _client.value?.createSection(name)
     } catch (e: Exception) {

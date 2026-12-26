@@ -15,7 +15,18 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.zIndex
+import androidx.compose.runtime.DisposableEffect
+import sh.zeron.android.core.SessionDropTarget
+import sh.zeron.android.core.sourceTargetFor
 import sh.zeron.android.core.projectGroups
 import sh.zeron.android.core.BotChildRow
 import sh.zeron.android.core.BotRow
@@ -90,6 +101,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import sh.zeron.android.core.ActivityList
 import sh.zeron.android.core.AppModel
 import sh.zeron.android.core.listsAmongArchived
@@ -225,6 +237,8 @@ fun SessionsScreen(
     var newSection by remember { mutableStateOf<String?>(null) }
     var renameSection by remember { mutableStateOf<uniffi.zeron_core.SectionView?>(null) }
     var reorder by remember { mutableStateOf(false) }
+    val drag = remember { SessionDragController() }
+    LaunchedEffect(filter, activityOn) { drag.cancel() }
     var refreshing by remember { mutableStateOf(false) }
     val pull = rememberPullToRefreshState()
     val ws = workspace
@@ -249,6 +263,7 @@ fun SessionsScreen(
             sections = userSections.orEmpty().map { it.id to it.name },
             newSection = { chatId -> newSection = chatId ?: "" },
             selected = selected,
+            drag = drag,
         )
     }
 
@@ -257,6 +272,7 @@ fun SessionsScreen(
     // The search bar slides away while the list scrolls down and comes back on the way up (Gmail's).
     val barSpace = with(density) { (SEARCH_BAR_HEIGHT + 16.dp).toPx() + WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx() }
     var barHidden by remember { mutableFloatStateOf(0f) }
+    var rootTop by remember { mutableFloatStateOf(0f) }
     val barScroll = remember(barSpace) {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPreScroll(available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
@@ -268,7 +284,8 @@ fun SessionsScreen(
     // Back at the top it's always there.
     val atTop by remember { derivedStateOf { list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset < 8 } }
     LaunchedEffect(atTop) { if (atTop) barHidden = 0f }
-    Box(Modifier.fillMaxSize().nestedScroll(barScroll)) {
+    val dropLineColor = MaterialTheme.colorScheme.primary
+    Box(Modifier.fillMaxSize().nestedScroll(barScroll).onGloballyPositioned { rootTop = it.boundsInWindow().top }) {
         sh.zeron.android.design.WallpaperHero(
             model.wallpaper,
             scrollFade = {
@@ -396,6 +413,8 @@ fun SessionsScreen(
                                 menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
                                 decorations = pinnedDecorations,
                                 activity = true,
+                                draggable = true,
+                                drop = SessionDropGroup("pinned", SessionDropTarget.Pinned, pinned.map { it.id }),
                             )
                         }
                         if (activityPage.list.isNotEmpty()) {
@@ -405,6 +424,7 @@ fun SessionsScreen(
                                 onToggle = { model.setGroupCollapsed(ActivityList.Section.LIST, ActivityList.Section.LIST !in collapsedGroups) },
                                 decorations = activityPage.decorations,
                                 activity = true,
+                                draggable = true,
                             )
                         }
                         if (activityPage.working.isNotEmpty()) {
@@ -414,6 +434,7 @@ fun SessionsScreen(
                                 onToggle = { model.setActivityShelfOpen(ActivityList.Section.WORKING, ActivityList.Section.WORKING !in activityOpenShelves) },
                                 decorations = activityPage.decorations,
                                 activity = true,
+                                draggable = true,
                             )
                         }
                         if (activityPage.asleep.isNotEmpty()) {
@@ -423,6 +444,7 @@ fun SessionsScreen(
                                 onToggle = { model.setActivityShelfOpen(ActivityList.Section.ASLEEP, ActivityList.Section.ASLEEP !in activityOpenShelves) },
                                 decorations = activityPage.decorations,
                                 activity = true,
+                                draggable = true,
                             )
                         }
                         if (archivedRows.isNotEmpty()) {
@@ -444,6 +466,8 @@ fun SessionsScreen(
                                 pagerExpanded = "pinned" in expandedPagers,
                                 onTogglePager = { togglePager("pinned") },
                                 menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
+                                draggable = true,
+                                drop = SessionDropGroup("pinned", SessionDropTarget.Pinned, pinned.map { it.id }),
                             )
                         }
                         for (section in front.sections) {
@@ -459,6 +483,8 @@ fun SessionsScreen(
                                     MenuAction("Rename section…", ZIcons.Rename) { renameSection = section },
                                     MenuAction("Delete section", ZIcons.Delete, destructive = true) { model.deleteSection(section.id) },
                                 ),
+                                draggable = true,
+                                drop = SessionDropGroup(section.id, SessionDropTarget.Section(section.id), rows.map { it.id }),
                             )
                         }
                         if (groupByProject) {
@@ -470,6 +496,7 @@ fun SessionsScreen(
                                     onToggle = { model.setGroupCollapsed(g.id, g.id !in collapsedGroups) },
                                     pagerExpanded = g.id in expandedPagers,
                                     onTogglePager = { togglePager(g.id) },
+                                    draggable = true,
                                 )
                             }
                         } else if (recent.isNotEmpty()) {
@@ -479,12 +506,18 @@ fun SessionsScreen(
                                 onToggle = { model.setGroupCollapsed("recent", "recent" !in collapsedGroups) },
                                 pagerExpanded = "recent" in expandedPagers,
                                 onTogglePager = { togglePager("recent") },
+                                draggable = true,
+                                drop = SessionDropGroup("recent", SessionDropTarget.Recent, recent.map { it.id }),
                             )
                         }
                     }
                     Filter.NeedsYou -> group("f", null, frontRows(ws).filter { it.indicator == ChatIndicator.AWAITING_INPUT }, actions)
                     Filter.Working -> group("f", null, frontRows(ws).filter { it.indicator == ChatIndicator.WORKING || it.indicator == ChatIndicator.WAITING }, actions)
-                    Filter.Pinned -> group("f", null, pinned, actions)
+                    Filter.Pinned -> group(
+                        "f", null, pinned, actions,
+                        draggable = true,
+                        drop = SessionDropGroup("f", SessionDropTarget.Pinned, pinned.map { it.id }),
+                    )
                 }
                 val empty = when (filter) {
                     Filter.All -> {
@@ -537,6 +570,19 @@ fun SessionsScreen(
                 .align(Alignment.TopCenter)
                 .graphicsLayer { translationY = -barHidden },
         )
+        val lineY = drag.dropLineY(drag.drag?.drop)?.minus(rootTop)
+        if (lineY != null) {
+            Canvas(Modifier.fillMaxSize().zIndex(3f)) {
+                val inset = 28.dp.toPx()
+                drawLine(
+                    color = dropLineColor,
+                    start = Offset(inset, lineY),
+                    end = Offset(size.width - inset, lineY),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
     }
 
     newSection?.let { chatId ->
@@ -550,7 +596,7 @@ fun SessionsScreen(
             model.renameSection(section.id, name)
         }
     }
-    if (reorder && ws != null) ReorderPinsSheet(model, ws.front.pinned.filter(::listsAmongChats)) { reorder = false }
+    if (reorder && ws != null) PinReorderSheet(model, ws.front.pinned.filter(::listsAmongChats)) { reorder = false }
     if (showActivitySettings) ActivitySettingsSheet(model) { showActivitySettings = false }
 }
 
@@ -565,6 +611,8 @@ class RowActions(
     val newSection: (String?) -> Unit,
     /** The chat open beside the list (large screens). */
     val selected: String? = null,
+    /** Long-press drag-and-drop geometry for Home (null on search, where drops are not allowed). */
+    val drag: SessionDragController? = null,
 )
 
 /** How many of a group's rows show before the rest fold under its pager: Desktop's first five (issue #835). */
@@ -586,9 +634,10 @@ private fun LazyItemScope.GroupHeader(
     collapsed: Boolean,
     onToggle: (() -> Unit)?,
     menu: List<MenuAction>,
+    modifier: Modifier = Modifier,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box(Modifier.animateItem()) {
+    Box(Modifier.animateItem().then(modifier)) {
         Row(
             Modifier
                 .fillMaxWidth()
@@ -631,18 +680,69 @@ private fun LazyListScope.group(
     menu: List<MenuAction> = emptyList(),
     decorations: Map<String, ActivityList.Decoration> = emptyMap(),
     activity: Boolean = false,
+    draggable: Boolean = false,
+    drop: SessionDropGroup? = null,
 ) {
     if (title != null) {
-        item("h-$id") { GroupHeader(title, rows.size, collapsed, onToggle, menu) }
+        item("h-$id") {
+            val drag = actions.drag
+            if (drop != null && drag != null) {
+                DisposableEffect(drop) {
+                    drag.bindGroup(drop)
+                    onDispose {
+                        drag.unbindGroup(drop.id)
+                        drag.unregisterHeader(drop.id)
+                    }
+                }
+            }
+            val dropping = drag?.drag?.drop
+            val atHeader = dropping != null && dropping.groupId == drop?.id && dropping.anchorRowId == null
+            GroupHeader(
+                title, rows.size, collapsed, onToggle, menu,
+                modifier = Modifier
+                    .onGloballyPositioned { if (drop != null && drag != null) drag.registerHeader(drop.id, it.boundsInWindow()) }
+                    .then(
+                        if (atHeader) Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        else Modifier,
+                    ),
+            )
+        }
     } else {
-        item("h-$id") { Spacer(Modifier.height(8.dp)) }
+        item("h-$id") {
+            val drag = actions.drag
+            if (drop != null && drag != null) {
+                DisposableEffect(drop) {
+                    drag.bindGroup(drop)
+                    onDispose {
+                        drag.unbindGroup(drop.id)
+                        drag.unregisterHeader(drop.id)
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .height(8.dp)
+                    .fillMaxWidth()
+                    .onGloballyPositioned { if (drop != null && drag != null) drag.registerHeader(drop.id, it.boundsInWindow()) },
+            )
+        }
     }
     if (collapsed) return
     val pager = if (onTogglePager != null) groupPager(rows.size, pagerExpanded) else GroupPager.NONE
     val shownRows = if (pager == GroupPager.MORE) rows.take(GROUP_SHOWN_WHEN_COLLAPSED) else rows
     itemsIndexed(shownRows, key = { _, r -> "$id/${r.id}" }) { i, row ->
-        Box(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)) {
-            SwipeableSessionRow(row, i, shownRows.size, actions, decorations[row.id], activity)
+        val dragging = actions.drag?.drag?.rowId == row.id
+        Box(
+            Modifier
+                .animateItem()
+                .zIndex(if (dragging) 1f else 0f)
+                .padding(horizontal = 16.dp)
+                .padding(bottom = ListItemDefaults.SegmentedGap),
+        ) {
+            SwipeableSessionRow(
+                row, i, shownRows.size, actions, decorations[row.id], activity,
+                rowGroupId = id, draggable = draggable,
+            )
         }
     }
     if (pager != GroupPager.NONE) {
@@ -707,6 +807,8 @@ private fun SwipeableSessionRow(
     actions: RowActions,
     decoration: ActivityList.Decoration? = null,
     activity: Boolean = false,
+    rowGroupId: String = "",
+    draggable: Boolean = false,
 ) {
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
@@ -714,8 +816,21 @@ private fun SwipeableSessionRow(
     var sleepSheet by remember { mutableStateOf(false) }
     var customSleep by remember { mutableStateOf(false) }
     val asleep = row.sleepUntilMs != null
-    SwipeToDismissBox(
-        state = state,
+    val drag = actions.drag
+    val dragState = drag?.drag
+    val dragging = dragState?.rowId == row.id
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (draggable && rowGroupId.isNotEmpty() && drag != null) {
+                    drag.registerRow(row.id, rowGroupId, coords.boundsInWindow())
+                }
+            },
+    ) {
+        DisposableEffect(row.id) { onDispose { drag?.unregisterRow(row.id) } }
+        SwipeToDismissBox(
+            state = state,
         onDismiss = {
             when (it) {
                 SwipeToDismissBoxValue.EndToStart -> if (activity) {
@@ -737,43 +852,51 @@ private fun SwipeableSessionRow(
             }
         },
         backgroundContent = {
-            val pinning = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            val icon = when {
-                pinning -> ZIcons.Pin
-                activity && asleep -> ZIcons.Sun
-                activity -> ZIcons.Moon
-                else -> ZIcons.Archive
-            }
-            val label = when {
-                pinning -> if (row.pinned) "Unpin" else "Pin"
-                activity && asleep -> "Wake"
-                activity -> "Sleep"
-                else -> "Archive"
-            }
-            val container = when {
-                pinning -> MaterialTheme.colorScheme.secondaryContainer
-                activity -> MaterialTheme.colorScheme.primaryContainer
-                else -> MaterialTheme.colorScheme.tertiaryContainer
-            }
-            val content = when {
-                pinning -> MaterialTheme.colorScheme.onSecondaryContainer
-                activity -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onTertiaryContainer
-            }
-            Surface(Modifier.fillMaxSize(), shape = shape, color = container) {
-                Box(
-                    Modifier.padding(horizontal = 28.dp),
-                    contentAlignment = if (pinning) Alignment.CenterStart else Alignment.CenterEnd,
-                ) {
-                    ZIcon(icon, label, tint = content)
+            if (dragging) {
+                Box(Modifier.fillMaxSize())
+            } else {
+                val pinning = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
+                val icon = when {
+                    pinning -> ZIcons.Pin
+                    activity && asleep -> ZIcons.Sun
+                    activity -> ZIcons.Moon
+                    else -> ZIcons.Archive
+                }
+                val label = when {
+                    pinning -> if (row.pinned) "Unpin" else "Pin"
+                    activity && asleep -> "Wake"
+                    activity -> "Sleep"
+                    else -> "Archive"
+                }
+                val container = when {
+                    pinning -> MaterialTheme.colorScheme.secondaryContainer
+                    activity -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.tertiaryContainer
+                }
+                val content = when {
+                    pinning -> MaterialTheme.colorScheme.onSecondaryContainer
+                    activity -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onTertiaryContainer
+                }
+                Surface(Modifier.fillMaxSize(), shape = shape, color = container) {
+                    Box(
+                        Modifier.padding(horizontal = 28.dp),
+                        contentAlignment = if (pinning) Alignment.CenterStart else Alignment.CenterEnd,
+                    ) {
+                        ZIcon(icon, label, tint = content)
+                    }
                 }
             }
         },
-    ) {
-        SessionItem(
-            row, index, count, actions, decoration, activity,
-            onSleep = if (activity) ({ sleepSheet = true }) else null,
-        )
+        ) {
+            SessionItem(
+                row, index, count, actions, decoration, activity,
+                onSleep = if (activity) ({ sleepSheet = true }) else null,
+                drag = if (draggable) drag else null,
+                dragGroupId = rowGroupId,
+                dragEnabled = draggable,
+            )
+        }
     }
     if (sleepSheet) {
         SleepUntilSheet(
@@ -811,45 +934,132 @@ fun SessionItem(
     decoration: ActivityList.Decoration? = null,
     activity: Boolean = false,
     onSleep: (() -> Unit)? = null,
+    drag: SessionDragController? = null,
+    dragGroupId: String = "",
+    dragEnabled: Boolean = false,
 ) {
     var menu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var suppressClick by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val model = actions.model
-    Box {
-        SegmentedListItem(
-            onClick = { actions.onOpen(row.id) },
-            onLongClick = {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                menu = true
-            },
-            shapes = segmentedShapes(index, count),
-            colors = ListItemDefaults.segmentedColors(
-                containerColor = if (row.id == actions.selected) MaterialTheme.colorScheme.secondaryContainer else cardColor(),
-            ),
-            leadingContent = { HarnessTile(row) },
-            supportingContent = { Subline(row) },
-            trailingContent = {
-                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        UnreadPill(row.unreadCount)
-                        SubagentsPill(runningThreadCount(row.runningSubagents, row.workingSideChats))
-                        StatusLabel(row, decoration)
+    val dragState = drag?.drag
+    val dragging = dragState?.rowId == row.id
+    val shape = segmentedShapes(index, count).shape
+    Box(
+        Modifier.then(
+            if (drag != null && dragEnabled) {
+                Modifier.pointerInput(row.id, dragGroupId, dragEnabled) {
+                    // The Initial pass sees the press before the row's own clickable
+                    // consumes it, so a long press can lift the row; a swipe or tap
+                    // before the timeout is left to the card's click/swipe.
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        suppressClick = false
+                        val interrupted = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                    ?: return@withTimeoutOrNull true
+                                if (!change.pressed ||
+                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop
+                                ) {
+                                    return@withTimeoutOrNull true
+                                }
+                            }
+                            @Suppress("UNREACHABLE_CODE") false
+                        }
+                        if (interrupted == true) return@awaitEachGesture
+                        val d = drag
+                        val rect = d.rowRect(row.id) ?: return@awaitEachGesture
+                        val start = Offset(rect.left + down.position.x, rect.top + down.position.y)
+                        d.begin(row.id, sourceTargetFor(row), start)
+                        suppressClick = true
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        var moved = false
+                        var last = down.position
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                change.consume()
+                                break
+                            }
+                            val delta = change.position - last
+                            last = change.position
+                            if (delta.x != 0f || delta.y != 0f) {
+                                moved = true
+                                change.consume()
+                                d.moveBy(delta.x, delta.y)
+                            }
+                        }
+                        val state = d.drag
+                        val active = state?.active == true
+                        val slot = state?.drop?.slot
+                        val source = state?.source
+                        d.cancel()
+                        if (active && slot != null && source != null) {
+                            model.applySessionDrop(row.id, source, slot)
+                        } else if (!moved) {
+                            menu = true
+                        }
                     }
-                    row.pullRequest?.let { PrBadge(it.number, it.state) }
+                }
+            } else {
+                Modifier
+            },
+        ),
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                if (dragging && dragState != null) {
+                    translationX = dragState.pointerWindow.x - dragState.startWindow.x
+                    translationY = dragState.pointerWindow.y - dragState.startWindow.y
+                    scaleX = 1.02f
+                    scaleY = 1.02f
+                    shadowElevation = 8.dp.toPx()
+                    this.shape = shape
                 }
             },
         ) {
-            Text(
-                row.title,
-                style = if (row.unseen) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            SegmentedListItem(
+                onClick = { if (!suppressClick) actions.onOpen(row.id) },
+                onLongClick = if (dragEnabled && drag != null) {
+                    null
+                } else {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        menu = true
+                    }
+                },
+                shapes = segmentedShapes(index, count),
+                colors = ListItemDefaults.segmentedColors(
+                    containerColor = if (row.id == actions.selected) MaterialTheme.colorScheme.secondaryContainer else cardColor(),
+                ),
+                leadingContent = { HarnessTile(row) },
+                supportingContent = { Subline(row) },
+                trailingContent = {
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            UnreadPill(row.unreadCount)
+                            SubagentsPill(runningThreadCount(row.runningSubagents, row.workingSideChats))
+                            StatusLabel(row, decoration)
+                        }
+                        row.pullRequest?.let { PrBadge(it.number, it.state) }
+                    }
+                },
+            ) {
+                Text(
+                    row.title,
+                    style = if (row.unseen) MaterialTheme.typography.titleMediumEmphasized else MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         ActionMenu(
             menu,
@@ -988,37 +1198,6 @@ fun TextPromptDialog(title: String, current: String, confirm: String, icon: Int,
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-/** Pins are an ordered list (synced to the desktop): move them up and down. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun ReorderPinsSheet(model: AppModel, pinned: List<SessionRow>, onDismiss: () -> Unit) {
-    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Text("Reorder pinned", style = MaterialTheme.typography.headlineSmallEmphasized, modifier = Modifier.padding(start = 24.dp, bottom = 16.dp))
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            itemsIndexed(pinned, key = { _, r -> r.id }) { i, row ->
-                SegmentedListItem(
-                    onClick = {},
-                    shapes = segmentedShapes(i, pinned.size),
-                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
-                    leadingContent = { HarnessTile(row) },
-                    trailingContent = {
-                        Row {
-                            IconButton(onClick = { model.movePin(row.id, pinned.getOrNull(i - 2)?.id, pinned[i - 1].id) }, enabled = i > 0) {
-                                ZIcon(ZIcons.ChevronUp, "Move up", Modifier.size(20.dp))
-                            }
-                            IconButton(onClick = { model.movePin(row.id, pinned[i + 1].id, pinned.getOrNull(i + 2)?.id) }, enabled = i < pinned.size - 1) {
-                                ZIcon(ZIcons.ChevronDown, "Move down", Modifier.size(20.dp))
-                            }
-                        }
-                    },
-                    modifier = Modifier.animateItem().padding(bottom = ListItemDefaults.SegmentedGap),
-                ) { Text(row.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-        }
-    }
 }
 
 private fun LazyListScope.botsSection(
