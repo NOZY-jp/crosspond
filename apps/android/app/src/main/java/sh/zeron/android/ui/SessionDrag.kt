@@ -79,8 +79,13 @@ class SessionDragController {
 
     fun rowRect(rowId: String): Rect? = rowBounds[rowId]
 
-    fun begin(rowId: String, source: SessionDropTarget, startWindow: Offset) {
+    /** iOS parity: a session can start a drag only from a group that is a drop target. */
+    fun canStartDrag(groupId: String): Boolean = groups.containsKey(groupId)
+
+    fun begin(groupId: String, rowId: String, source: SessionDropTarget, startWindow: Offset): Boolean {
+        if (!canStartDrag(groupId)) return false
         drag = SessionDragState(rowId, source, startWindow, startWindow, active = false, drop = null)
+        return true
     }
 
     fun moveBy(dx: Float, dy: Float) {
@@ -117,8 +122,7 @@ class SessionDragController {
                     anchorRowId = null,
                     afterAnchor = false,
                 ) ?: return@forEach
-                val first = group.rows.firstOrNull { it != draggedId }
-                return SessionDropVisual(groupId, slot, first, afterAnchor = false)
+                return SessionDropVisual(groupId, slot, anchorRowId = null, afterAnchor = false)
             }
         }
         // Otherwise the nearest target row names the slot.

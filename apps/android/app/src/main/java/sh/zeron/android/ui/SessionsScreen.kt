@@ -413,7 +413,6 @@ fun SessionsScreen(
                                 menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
                                 decorations = pinnedDecorations,
                                 activity = true,
-                                draggable = true,
                                 drop = SessionDropGroup("pinned", SessionDropTarget.Pinned, pinned.map { it.id }),
                             )
                         }
@@ -424,7 +423,6 @@ fun SessionsScreen(
                                 onToggle = { model.setGroupCollapsed(ActivityList.Section.LIST, ActivityList.Section.LIST !in collapsedGroups) },
                                 decorations = activityPage.decorations,
                                 activity = true,
-                                draggable = true,
                             )
                         }
                         if (activityPage.working.isNotEmpty()) {
@@ -434,7 +432,6 @@ fun SessionsScreen(
                                 onToggle = { model.setActivityShelfOpen(ActivityList.Section.WORKING, ActivityList.Section.WORKING !in activityOpenShelves) },
                                 decorations = activityPage.decorations,
                                 activity = true,
-                                draggable = true,
                             )
                         }
                         if (activityPage.asleep.isNotEmpty()) {
@@ -444,7 +441,6 @@ fun SessionsScreen(
                                 onToggle = { model.setActivityShelfOpen(ActivityList.Section.ASLEEP, ActivityList.Section.ASLEEP !in activityOpenShelves) },
                                 decorations = activityPage.decorations,
                                 activity = true,
-                                draggable = true,
                             )
                         }
                         if (archivedRows.isNotEmpty()) {
@@ -466,7 +462,6 @@ fun SessionsScreen(
                                 pagerExpanded = "pinned" in expandedPagers,
                                 onTogglePager = { togglePager("pinned") },
                                 menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
-                                draggable = true,
                                 drop = SessionDropGroup("pinned", SessionDropTarget.Pinned, pinned.map { it.id }),
                             )
                         }
@@ -483,7 +478,6 @@ fun SessionsScreen(
                                     MenuAction("Rename section…", ZIcons.Rename) { renameSection = section },
                                     MenuAction("Delete section", ZIcons.Delete, destructive = true) { model.deleteSection(section.id) },
                                 ),
-                                draggable = true,
                                 drop = SessionDropGroup(section.id, SessionDropTarget.Section(section.id), rows.map { it.id }),
                             )
                         }
@@ -496,7 +490,6 @@ fun SessionsScreen(
                                     onToggle = { model.setGroupCollapsed(g.id, g.id !in collapsedGroups) },
                                     pagerExpanded = g.id in expandedPagers,
                                     onTogglePager = { togglePager(g.id) },
-                                    draggable = true,
                                 )
                             }
                         } else if (recent.isNotEmpty()) {
@@ -506,7 +499,6 @@ fun SessionsScreen(
                                 onToggle = { model.setGroupCollapsed("recent", "recent" !in collapsedGroups) },
                                 pagerExpanded = "recent" in expandedPagers,
                                 onTogglePager = { togglePager("recent") },
-                                draggable = true,
                                 drop = SessionDropGroup("recent", SessionDropTarget.Recent, recent.map { it.id }),
                             )
                         }
@@ -515,7 +507,6 @@ fun SessionsScreen(
                     Filter.Working -> group("f", null, frontRows(ws).filter { it.indicator == ChatIndicator.WORKING || it.indicator == ChatIndicator.WAITING }, actions)
                     Filter.Pinned -> group(
                         "f", null, pinned, actions,
-                        draggable = true,
                         drop = SessionDropGroup("f", SessionDropTarget.Pinned, pinned.map { it.id }),
                     )
                 }
@@ -680,9 +671,11 @@ private fun LazyListScope.group(
     menu: List<MenuAction> = emptyList(),
     decorations: Map<String, ActivityList.Decoration> = emptyMap(),
     activity: Boolean = false,
-    draggable: Boolean = false,
     drop: SessionDropGroup? = null,
 ) {
+    // iOS's drag guard: only rows in a group that is itself a drop target can
+    // start a drag. Activity shelves and project groups have no drop target.
+    val draggable = drop != null
     if (title != null) {
         item("h-$id") {
             val drag = actions.drag
@@ -974,7 +967,10 @@ fun SessionItem(
                         val d = drag
                         val rect = d.rowRect(row.id) ?: return@awaitEachGesture
                         val start = Offset(rect.left + down.position.x, rect.top + down.position.y)
-                        d.begin(row.id, sourceTargetFor(row), start)
+                        if (!d.begin(dragGroupId, row.id, sourceTargetFor(row), start)) {
+                            suppressClick = true
+                            return@awaitEachGesture
+                        }
                         suppressClick = true
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         var moved = false
