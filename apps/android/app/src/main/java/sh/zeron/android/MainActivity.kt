@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 edge = rig?.getString("edge"),
                 noRelayLayer = rig?.getBoolean("no-relay-layer") == true,
                 sendOnOpen = rig?.getString("send-on-open"),
+                hostDiscovery = rig?.getString("host-discovery"),
             ),
         )
         handleCallback(intent)

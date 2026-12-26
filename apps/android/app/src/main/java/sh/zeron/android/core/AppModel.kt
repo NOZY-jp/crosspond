@@ -101,6 +101,8 @@ data class LaunchOptions(
     val noRelayLayer: Boolean = false,
     /** `--es send-on-open <text>`: with `route chat:<id>`, send this once the session is open, for rigs (debuggable builds). */
     val sendOnOpen: String? = null,
+    /** `--es host-discovery found|empty|error|loading`: what the hosts sweep returns, for screenshots (debuggable builds). */
+    val hostDiscovery: String? = null,
 )
 
 /**
@@ -536,6 +538,9 @@ class AppModel(private val app: Application) {
     /** What the host at `host:port` says it is (its `/healthz`), unauthenticated. */
     suspend fun identifyHost(host: String, port: Int): DiscoveredHost? =
         uniffi.zeron_core.identifyDirectHost(host, port.toUShort())
+
+    /** Sweep this phone's tailnet for hosts that answer as Crosspond (issue #9). */
+    suspend fun discoverHosts(): List<DiscoveredHost> = uniffi.zeron_core.discoverHostsCore()
 
     val edgeUrl: String get() = launch.edge ?: authProductionEdgeUrl()
 
