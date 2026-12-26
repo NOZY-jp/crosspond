@@ -293,6 +293,13 @@ fn assistant(id: &str, host: &str, at: i64, parts: Vec<MessagePart>) -> SessionM
     entry(id, MessageRole::Assistant, host, at, parts)
 }
 
+/// An assistant reply that answers `turn`: what a thread chip hangs on.
+fn answering(id: &str, host: &str, at: i64, turn: &str, body: &str) -> SessionMessageEntry {
+    let mut e = assistant(id, host, at, vec![text("t0", body)]);
+    e.answers = Some(turn.into());
+    e
+}
+
 /// Paths the demo serves generated images for.
 pub(crate) const DEMO_IMAGES: &[(&str, u32, u32, u32)] = &[
     (
@@ -1113,6 +1120,46 @@ pub(crate) fn fixture(chat_id: &str, host: &str, last_activity: i64) -> Vec<Sess
             "OKLCH conversion drifts from the desktop.",
             "Gamma encode matches now.",
         ),
+        // Atlas's conversation: turns whose answers match the demo thread
+        // ledger (`bots::threads`), so the transcript draws their chips.
+        "chat-atlas" => vec![
+            user(
+                "turn-atlas-0",
+                now - 3 * 3_600_000,
+                "Audit the old bot row layout.",
+            ),
+            answering(
+                "m0a",
+                host,
+                now - 3 * 3_600_000 + 30_000,
+                "turn-atlas-0",
+                "Done — the old row audit found nothing left to change.",
+            ),
+            user(
+                "turn-atlas-1",
+                now - 9 * 60_000,
+                "Compare the Android and iOS bot rows and diff what differs.",
+            ),
+            answering(
+                "m1a",
+                host,
+                now - 8 * 60_000,
+                "turn-atlas-1",
+                "I've started a thread to diff the two rows. The child indent is the first difference.",
+            ),
+            user(
+                "turn-atlas-2",
+                now - 2 * 60_000,
+                "Check the Bots section on a phone for regressions.",
+            ),
+            answering(
+                "m2a",
+                host,
+                now - 60_000,
+                "turn-atlas-2",
+                "Reading the diff for #221. I've asked a thread to sweep the home tree.",
+            ),
+        ],
         // A bot's additional chats (issue #227): enough to open and read.
         "chat-atlas-sweep" => short(
             host,
