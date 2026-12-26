@@ -3,6 +3,11 @@ package sh.zeron.android.core
 import uniffi.zeron_core.ChatIndicator
 import uniffi.zeron_core.SendState
 import uniffi.zeron_core.SessionRow
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Home Activity: the sessions list as one list of the chats that need you,
@@ -114,6 +119,85 @@ object ActivityList {
         }
         return Page(list = list, working = working, asleep = asleep)
     }
+
+    /**
+     * One of Sleep's choices: what it's called, when it wakes as its subtitle
+     * says it, and that moment (Unix ms).
+     */
+    data class Preset(
+        val id: String,
+        val title: String,
+        val detail: String,
+        val untilMs: Long,
+    )
+
+    /**
+     * Sleep's choices, soonest first, one a minute: in an hour, in three, this
+     * evening (6 PM, while it's still ahead), tomorrow at 9, next Monday at 9.
+     * Each says when it wakes: its time, and its day where its name doesn't.
+     * The iOS `ActivityList.presets` times, on this phone's calendar.
+     */
+    fun presets(
+        nowMs: Long,
+        zone: TimeZone = TimeZone.getDefault(),
+        locale: Locale = Locale.getDefault(),
+    ): List<Preset> {
+        fun calendar(ms: Long): Calendar = Calendar.getInstance(zone).apply { timeInMillis = ms }
+        val now = calendar(nowMs)
+        val today = calendar(nowMs).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        fun at(days: Int, hour: Int): Long = calendar(today.timeInMillis).apply {
+            add(Calendar.DAY_OF_YEAR, days)
+            set(Calendar.HOUR_OF_DAY, hour)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+        fun sameDay(a: Long, b: Long): Boolean {
+            val ca = calendar(a)
+            val cb = calendar(b)
+            return ca.get(Calendar.YEAR) == cb.get(Calendar.YEAR) &&
+                ca.get(Calendar.DAY_OF_YEAR) == cb.get(Calendar.DAY_OF_YEAR)
+        }
+        val time = SimpleDateFormat("h:mm a", locale).apply { timeZone = zone }
+        val weekday = SimpleDateFormat("EEE", locale).apply { timeZone = zone }
+        val out = ArrayList<Preset>()
+        fun add(id: String, title: String, untilMs: Long, namesDay: Boolean) {
+            if (untilMs <= nowMs) return
+            val detail = if (namesDay || sameDay(untilMs, nowMs)) {
+                time.format(Date(untilMs))
+            } else {
+                "${weekday.format(Date(untilMs))} ${time.format(Date(untilMs))}"
+            }
+            out.add(Preset(id, title, detail, untilMs))
+        }
+        add("hour", "In 1 Hour", nowMs + 3_600_000L, namesDay = false)
+        add("hours", "In 3 Hours", nowMs + 3 * 3_600_000L, namesDay = false)
+        add("evening", "This Evening", at(0, 18), namesDay = true)
+        add("tomorrow", "Tomorrow", at(1, 9), namesDay = true)
+        // Monday: a week on from a Monday; the next one from any other day.
+        val toMonday = (9 - now.get(Calendar.DAY_OF_WEEK)) % 7
+        add("week", "Next Week", at(if (toMonday == 0) 7 else toMonday, 9), namesDay = false)
+        out.sortBy { it.untilMs }
+        val minutes = HashSet<Long>()
+        return out.filter { minutes.add(it.untilMs / 60_000L) }
+    }
+
+    /** Where Custom… opens: tomorrow at 9 (a time already chosen, moved from there). */
+    fun customStart(nowMs: Long, zone: TimeZone = TimeZone.getDefault()): Long =
+        Calendar.getInstance(zone).apply {
+            timeInMillis = nowMs
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+            add(Calendar.DAY_OF_YEAR, 1)
+            set(Calendar.HOUR_OF_DAY, 9)
+        }.timeInMillis
 
     /** How soon `untilMs` is, as a row's corner says it: "45m", "3h", "2d". */
     fun wakesIn(untilMs: Long, nowMs: Long): String {

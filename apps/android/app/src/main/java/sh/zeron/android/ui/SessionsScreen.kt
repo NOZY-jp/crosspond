@@ -697,7 +697,7 @@ private fun GroupPagerRow(pager: GroupPager, moreCount: Int, onClick: () -> Unit
     }
 }
 
-/** Swipe right to pin (or unpin), left to archive. */
+/** Swipe right to pin (or unpin), left to archive — or, in Activity, Sleep/Wake. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SwipeableSessionRow(
@@ -711,11 +711,24 @@ private fun SwipeableSessionRow(
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
     val shape = segmentedShapes(index, count).shape
+    var sleepSheet by remember { mutableStateOf(false) }
+    var customSleep by remember { mutableStateOf(false) }
+    val asleep = row.sleepUntilMs != null
     SwipeToDismissBox(
         state = state,
         onDismiss = {
             when (it) {
-                SwipeToDismissBoxValue.EndToStart -> actions.archive(row)
+                SwipeToDismissBoxValue.EndToStart -> if (activity) {
+                    if (asleep) {
+                        actions.model.wake(row.id)
+                        scope.launch { state.reset() }
+                    } else {
+                        scope.launch { state.reset() }
+                        sleepSheet = true
+                    }
+                } else {
+                    actions.archive(row)
+                }
                 SwipeToDismissBoxValue.StartToEnd -> {
                     actions.model.setPinned(row.id, !row.pinned)
                     scope.launch { state.reset() }
@@ -725,25 +738,62 @@ private fun SwipeableSessionRow(
         },
         backgroundContent = {
             val pinning = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            Surface(
-                Modifier.fillMaxSize(),
-                shape = shape,
-                color = if (pinning) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
-            ) {
+            val icon = when {
+                pinning -> ZIcons.Pin
+                activity && asleep -> ZIcons.Sun
+                activity -> ZIcons.Moon
+                else -> ZIcons.Archive
+            }
+            val label = when {
+                pinning -> if (row.pinned) "Unpin" else "Pin"
+                activity && asleep -> "Wake"
+                activity -> "Sleep"
+                else -> "Archive"
+            }
+            val container = when {
+                pinning -> MaterialTheme.colorScheme.secondaryContainer
+                activity -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.tertiaryContainer
+            }
+            val content = when {
+                pinning -> MaterialTheme.colorScheme.onSecondaryContainer
+                activity -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onTertiaryContainer
+            }
+            Surface(Modifier.fillMaxSize(), shape = shape, color = container) {
                 Box(
                     Modifier.padding(horizontal = 28.dp),
                     contentAlignment = if (pinning) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
-                    if (pinning) {
-                        ZIcon(ZIcons.Pin, if (row.pinned) "Unpin" else "Pin", tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                    } else {
-                        ZIcon(ZIcons.Archive, "Archive", tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
+                    ZIcon(icon, label, tint = content)
                 }
             }
         },
     ) {
-        SessionItem(row, index, count, actions, decoration, activity)
+        SessionItem(
+            row, index, count, actions, decoration, activity,
+            onSleep = if (activity) ({ sleepSheet = true }) else null,
+        )
+    }
+    if (sleepSheet) {
+        SleepUntilSheet(
+            actions.model, row,
+            onDismiss = { sleepSheet = false },
+            onCustom = {
+                sleepSheet = false
+                customSleep = true
+            },
+        )
+    }
+    if (customSleep) {
+        SleepPickerSheet(
+            chatTitle = row.title,
+            onDismiss = { customSleep = false },
+            onSleep = { untilMs ->
+                actions.model.sleep(row.id, untilMs)
+                customSleep = false
+            },
+        )
     }
 }
 
@@ -760,6 +810,7 @@ fun SessionItem(
     actions: RowActions,
     decoration: ActivityList.Decoration? = null,
     activity: Boolean = false,
+    onSleep: (() -> Unit)? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
@@ -807,6 +858,16 @@ fun SessionItem(
                 add(MenuAction(if (row.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(row.id, !row.pinned) })
                 if (!activity) add(MenuAction("Move to section…", ZIcons.Folder) { moving = true })
                 add(MenuAction("Rename…", ZIcons.Rename) { renaming = true })
+                if (activity) {
+                    if (row.sleepUntilMs != null) {
+                        add(MenuAction("Wake", ZIcons.Sun) { model.wake(row.id) })
+                    } else if (onSleep != null) {
+                        add(MenuAction("Sleep", ZIcons.Moon) { onSleep() })
+                    }
+                    if (row.waitsOnProcess) {
+                        add(MenuAction("Stop Waiting", ZIcons.Close) { model.stopWaiting(row.id) })
+                    }
+                }
                 add(MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) })
             },
         )
@@ -1272,7 +1333,7 @@ private fun ActivitySettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
                 SegmentedListItem(
                     onClick = { model.setActivityOn(!on) },
-                    shapes = segmentedShapes(0, 3),
+                    shapes = segmentedShapes(0, 4),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.List) },
                     supportingContent = { Text("One list of chats that need you, the latest at the top.") },
@@ -1280,7 +1341,7 @@ private fun ActivitySettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                 ) { Text("Activity sidebar") }
                 SegmentedListItem(
                     onClick = { if (on) model.setActivityWorkingShelf(!working) },
-                    shapes = segmentedShapes(1, 3),
+                    shapes = segmentedShapes(1, 4),
                     colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                     leadingContent = { IconTile(ZIcons.Fold) },
                     supportingContent = { Text("Running chats and those waiting on work that wakes them") },
@@ -1289,10 +1350,18 @@ private fun ActivitySettingsSheet(model: AppModel, onDismiss: () -> Unit) {
                     },
                     modifier = Modifier.alpha(if (on) 1f else 0.45f),
                 ) { Text("Fold working chats into Working") }
+                SegmentedListItem(
+                    onClick = {},
+                    shapes = segmentedShapes(2, 4),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Moon) },
+                    supportingContent = { Text("Swipe or touch and hold a chat") },
+                    modifier = Modifier.alpha(if (on) 1f else 0.45f),
+                ) { Text("Sleep") }
                 Box {
                     SegmentedListItem(
                         onClick = { if (on) choosingArchive = true },
-                        shapes = segmentedShapes(2, 3),
+                        shapes = segmentedShapes(3, 4),
                         colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
                         leadingContent = { IconTile(ZIcons.Archive) },
                         supportingContent = { Text("Chats idle longer than this move to Archived") },
@@ -1321,7 +1390,7 @@ private fun ActivitySettingsSheet(model: AppModel, onDismiss: () -> Unit) {
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                "Working, asleep and archived chats fold away at the list's end. Pinned, working and asleep chats stay out of auto-archive, as do chats waiting on you.",
+                "Swipe a chat, or touch and hold it, and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top. Pinned, working and asleep chats stay out of auto-archive, as do chats waiting on you.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 8.dp),
