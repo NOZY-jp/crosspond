@@ -236,6 +236,12 @@ fun SessionScreen(
     val bot = remember(workspace, chatId) { model.botForChat(chatId) }
     val botActivity = rememberBotActivity(model, bot, chatId)
     val botStrip = botStripState(botActivity)
+    // Threads this bot started from the open chat ride the transcript as
+    // chips at their reply's foot (iOS `pushBotThreadsToTranscript`). The
+    // scoped list is empty for chats without one, so a switch never keeps a
+    // previous chat's chip.
+    val botThreads = botActivity?.threads.orEmpty()
+    LaunchedEffect(chatId, botThreads) { transcript.setBotThreads(botThreads) }
     val botOnline = bot?.let { b ->
         val device = workspace?.devices?.firstOrNull { it.id == b.deviceId }
         (device?.online ?: true) && connectivity?.state != ConnectivityState.OFFLINE

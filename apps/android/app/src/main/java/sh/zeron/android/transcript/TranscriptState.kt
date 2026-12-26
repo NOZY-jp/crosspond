@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import sh.zeron.android.core.MathSettings
 import sh.zeron.android.core.TextEngine
+import uniffi.zeron_core.BotThreadSummary
 import uniffi.zeron_core.LayoutFrame
 import uniffi.zeron_core.LayoutListener
 import uniffi.zeron_core.RowKind
@@ -242,6 +243,9 @@ class TranscriptState {
     /** Where this transcript's visuals load their scripts (the chat's host) and the frames' pixel density. */
     fun setVisualSource(client: uniffi.zeron_core.CoreClient, deviceId: String, pixelScale: Float) =
         engine.setVisualSource(client, deviceId, pixelScale)
+
+    /** The threads whose chips belong in this transcript (`setBotThreads`, scoped by the caller). */
+    fun setBotThreads(threads: List<BotThreadSummary>) = engine.setBotThreads(threads)
 
     fun close() {
         closed = true

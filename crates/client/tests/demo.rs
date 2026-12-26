@@ -154,6 +154,35 @@ fn front_page_mirrors_the_desktop_sidebar() {
     assert_eq!(hits[0].session.id, "chat-ios-scroll");
 }
 
+/// The demo bot conversation's turns line up with its thread ledger (issue
+/// #8): each `ListBotThreads` parent turn is answered by a reply, so the
+/// transcript has a place to draw its chip.
+#[test]
+fn bot_thread_chips_have_turns_in_the_demo_conversation() {
+    let (client, _dir) = demo(fast());
+    let session = client.open_session("chat-atlas").unwrap();
+    let answered: Vec<String> = session
+        .snapshot()
+        .transcript_messages()
+        .iter()
+        .filter_map(|entry| entry.answers.clone())
+        .collect();
+    let threads = zeron_client::runtime::shared()
+        .block_on(client.list_bot_threads("dev-mac", Some("bot-atlas"), Some("chat-atlas")))
+        .unwrap();
+    assert_eq!(
+        threads.iter().map(|t| t.status.as_str()).collect::<Vec<_>>(),
+        ["running", "awaitingInput", "completed"]
+    );
+    for thread in &threads {
+        assert!(
+            answered.contains(&thread.parent_turn_id),
+            "no answered turn for {}",
+            thread.parent_turn_id
+        );
+    }
+}
+
 /// The bots the home tree draws (issue #227): each names its main
 /// conversation, an additional chat is classified as one, and a thread it
 /// started is never a row.
