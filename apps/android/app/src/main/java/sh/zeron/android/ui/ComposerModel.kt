@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.zeron_core.FileMatch
 import uniffi.zeron_core.OutgoingAttachment
+import uniffi.zeron_core.ReplyTarget
 import uniffi.zeron_core.fileMentionLink
 import java.io.ByteArrayOutputStream
 import java.util.UUID
@@ -37,6 +38,8 @@ class StagedImage(val id: String, val name: String, val bytes: ByteArray, val th
 class ComposerModel(initial: String = "") {
     var value by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     val images = mutableStateListOf<StagedImage>()
+    /** The message this draft answers (issue #3): the snapshot sent as `replyTo`. */
+    var replyTarget by mutableStateOf<ReplyTarget?>(null)
     /** `@name` shown in the composer → the file it stands for. */
     private val tokens = LinkedHashMap<String, FileMatch>()
 
@@ -51,6 +54,7 @@ class ComposerModel(initial: String = "") {
         setText("")
         images.clear()
         tokens.clear()
+        replyTarget = null
     }
 
     /** The `@query` being typed at the cursor: its start offset and query. */
