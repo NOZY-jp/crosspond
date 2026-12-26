@@ -103,6 +103,8 @@ object ZIcons {
     val GitHub = R.drawable.zi_github
     val Zeron = R.drawable.zi_zeron
     val Menu = R.drawable.zi_menu
+    val List = R.drawable.zi_list
+    val Fold = R.drawable.zi_fold_vertical
 }
 
 @Composable

@@ -81,7 +81,7 @@ fun ArchivedScreen(model: AppModel, onBack: () -> Unit, onOpen: (String) -> Unit
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ArchivedRow(model: AppModel, row: SessionRow, index: Int, count: Int, onOpen: (String) -> Unit) {
+internal fun ArchivedRow(model: AppModel, row: SessionRow, index: Int, count: Int, onOpen: (String) -> Unit) {
     val state = rememberSwipeToDismissBoxState()
     val shape = segmentedShapes(index, count).shape
     var menu by remember { mutableStateOf(false) }
