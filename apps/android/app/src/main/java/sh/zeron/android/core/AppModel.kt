@@ -1015,6 +1015,50 @@ class AppModel(private val app: Application) {
         toast("Archived", "Undo") { unarchive(id) }
     }
 
+    /** Activity's Sleep: asleep until `untilMs` (Unix ms), on every device. */
+    fun sleep(id: String, untilMs: Long) {
+        val client = _client.value ?: return
+        try {
+            client.sleepSession(id, untilMs)
+            refreshWorkspace()
+        } catch (e: Exception) {
+            Log.w("Zeron", "sleep failed", e)
+            toast("Couldn't put this chat to sleep")
+        }
+    }
+
+    /** Activity's Wake: awake now. */
+    fun wake(id: String) {
+        val client = _client.value ?: return
+        try {
+            client.sleepSession(id, null)
+            refreshWorkspace()
+        } catch (e: Exception) {
+            Log.w("Zeron", "wake failed", e)
+            toast("Couldn't wake this chat")
+        }
+    }
+
+    /**
+     * Stop waiting on the background process its agent said it waits on
+     * (asked of the chat's host): its turn then reads as finished. Only
+     * offered when the row is waiting on a process (`waitsOnProcess`).
+     */
+    fun stopWaiting(id: String) {
+        val client = _client.value ?: return
+        if (row(id)?.waitsOnProcess != true) return
+        scope.launch {
+            try {
+                client.stopWaiting(id)
+            } catch (e: Exception) {
+                Log.w("Zeron", "stop waiting failed", e)
+                toast("Couldn't stop waiting")
+            } finally {
+                refreshWorkspace()
+            }
+        }
+    }
+
     fun unarchive(id: String) = attempt("unarchive") { _client.value?.unarchiveSession(id) }
     fun rename(id: String, title: String) = attempt("rename") { _client.value?.renameSession(id, title) }
     fun markSeen(id: String) = attempt("seen") { _client.value?.markSeen(id) }

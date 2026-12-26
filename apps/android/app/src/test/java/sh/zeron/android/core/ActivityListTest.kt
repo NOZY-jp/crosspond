@@ -7,6 +7,9 @@ import org.junit.Test
 import uniffi.zeron_core.ChatIndicator
 import uniffi.zeron_core.SendState
 import uniffi.zeron_core.SessionRow
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
 
 class ActivityListTest {
     private fun row(
@@ -109,4 +112,58 @@ class ActivityListTest {
             ActivityList.archiveAfterChoices.map(ActivityList::archiveAfterLabel),
         )
     }
+
+    private val utc: TimeZone = TimeZone.getTimeZone("UTC")
+    private val enUS: Locale = Locale.US
+    private fun utcMs(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0): Long =
+        Calendar.getInstance(utc).apply {
+            clear()
+            set(year, month, day, hour, minute, 0)
+        }.timeInMillis
+
+    @Test
+    fun sleep_presets_match_ios_wednesday() {
+        val now = utcMs(2026, Calendar.JUNE, 17, 10)
+        val presets = ActivityList.presets(now, utc, enUS)
+        assertEquals(listOf("hour", "hours", "evening", "tomorrow", "week"), presets.map { it.id })
+        assertEquals(
+            listOf("In 1 Hour", "In 3 Hours", "This Evening", "Tomorrow", "Next Week"),
+            presets.map { it.title },
+        )
+        assertEquals(
+            listOf("11:00 AM", "1:00 PM", "6:00 PM", "9:00 AM", "Mon 9:00 AM"),
+            presets.map { it.detail },
+        )
+        assertEquals(
+            listOf(
+                utcMs(2026, Calendar.JUNE, 17, 11),
+                utcMs(2026, Calendar.JUNE, 17, 13),
+                utcMs(2026, Calendar.JUNE, 17, 18),
+                utcMs(2026, Calendar.JUNE, 18, 9),
+                utcMs(2026, Calendar.JUNE, 22, 9),
+            ),
+            presets.map { it.untilMs },
+        )
+    }
+
+    @Test
+    fun sleep_presets_skip_evening_once_it_passed_and_dedupe_minutes() {
+        val afternoon = ActivityList.presets(utcMs(2026, Calendar.JUNE, 17, 17), utc, enUS)
+        assertEquals(listOf("hour", "hours", "tomorrow", "week"), afternoon.map { it.id })
+        val late = ActivityList.presets(utcMs(2026, Calendar.JUNE, 17, 19), utc, enUS)
+        assertFalse(late.any { it.id == "evening" })
+    }
+
+    @Test
+    fun next_week_is_a_week_from_monday_and_custom_starts_tomorrow_at_nine() {
+        val monday = utcMs(2026, Calendar.JUNE, 15, 10)
+        val week = ActivityList.presets(monday, utc, enUS).first { it.id == "week" }
+        assertEquals(utcMs(2026, Calendar.JUNE, 22, 9), week.untilMs)
+        assertEquals("Mon 9:00 AM", week.detail)
+
+        val now = utcMs(2026, Calendar.JUNE, 17, 10)
+        assertEquals(utcMs(2026, Calendar.JUNE, 18, 9), ActivityList.customStart(now, utc))
+        assertEquals(utcMs(2026, Calendar.JUNE, 18, 9), ActivityList.customStart(utcMs(2026, Calendar.JUNE, 17, 23, 30), utc))
+    }
+
 }
