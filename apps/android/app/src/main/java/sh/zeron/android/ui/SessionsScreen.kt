@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +59,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.Switch
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,7 +90,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import sh.zeron.android.core.ActivityList
 import sh.zeron.android.core.AppModel
+import sh.zeron.android.core.listsAmongArchived
 import sh.zeron.android.design.HarnessMark
 import sh.zeron.android.design.LocalDarkTheme
 import sh.zeron.android.design.ProjectColors
@@ -203,6 +207,11 @@ fun SessionsScreen(
     val groupByProject by model.groupByProject.collectAsState()
     val collapsedGroups by model.collapsed.collectAsState()
     val bots by model.bots.collectAsState()
+    val activityOn by model.activityOn.collectAsState()
+    val activityWorkingShelf by model.activityWorkingShelf.collectAsState()
+    val activityOpenShelves by model.activityOpenShelves.collectAsState()
+    var showActivitySettings by remember { mutableStateOf(false) }
+    var archivedShown by rememberSaveable { mutableStateOf(ActivityList.ARCHIVED_FIRST) }
     var expandedBots by remember { mutableStateOf(setOf<String>()) }
     var makingBot by remember { mutableStateOf<String?>(null) }
     // Groups opened whole past their first five (Desktop's pager, issue #835):
@@ -339,32 +348,94 @@ fun SessionsScreen(
                 // `listsAmongChats`).
                 val pinned = front.pinned.filter(::listsAmongChats)
                 val recent = front.recent.filter(::listsAmongChats)
-                when (filter) {
-                    Filter.All -> {
-                        botsSection(
-                            bots = bots,
-                            collapsed = "bots" in collapsedGroups,
-                            onToggle = { model.setGroupCollapsed("bots", "bots" !in collapsedGroups) },
-                            expanded = expandedBots,
-                            onExpand = { expandedBots = expandedBots + it },
-                            makingBot = makingBot,
-                            onOpenBot = onOpenBot,
-                            onOpenChild = onOpen,
-                            onNewConversation = { bot ->
-                                if (makingBot != null) return@botsSection
-                                makingBot = bot.id
-                                scope.launch {
-                                    val id = model.newBotConversation(bot.id)
-                                    makingBot = null
-                                    if (id != null) {
-                                        model.refreshWorkspace()
-                                        onOpen(id)
-                                    } else {
-                                        model.toast("Couldn't start a conversation with ${bot.name}.")
-                                    }
+                val archivedRows = ws.archived.filter(::listsAmongArchived)
+                val nowMs = System.currentTimeMillis()
+                val activityPage = if (activityOn) {
+                    ActivityList.page(
+                        rows = (recent + front.sections.flatMap { it.sessions }).filter(::listsAmongChats),
+                        workingShelf = activityWorkingShelf,
+                        nowMs = nowMs,
+                    )
+                } else null
+                if (filter == Filter.All) {
+                    botsSection(
+                        bots = bots,
+                        collapsed = "bots" in collapsedGroups,
+                        onToggle = { model.setGroupCollapsed("bots", "bots" !in collapsedGroups) },
+                        expanded = expandedBots,
+                        onExpand = { expandedBots = expandedBots + it },
+                        makingBot = makingBot,
+                        onOpenBot = onOpenBot,
+                        onOpenChild = onOpen,
+                        onNewConversation = { bot ->
+                            if (makingBot != null) return@botsSection
+                            makingBot = bot.id
+                            scope.launch {
+                                val id = model.newBotConversation(bot.id)
+                                makingBot = null
+                                if (id != null) {
+                                    model.refreshWorkspace()
+                                    onOpen(id)
+                                } else {
+                                    model.toast("Couldn't start a conversation with ${bot.name}.")
                                 }
-                            },
-                        )
+                            }
+                        },
+                    )
+                }
+                when (filter) {
+                    Filter.All -> if (activityOn && activityPage != null) {
+                        if (pinned.isNotEmpty()) {
+                            val pinnedDecorations = pinned.associate { it.id to ActivityList.decorate(it, nowMs) }
+                            group(
+                                "pinned", "Pinned", pinned, actions,
+                                collapsed = "pinned" in collapsedGroups,
+                                onToggle = { model.setGroupCollapsed("pinned", "pinned" !in collapsedGroups) },
+                                pagerExpanded = "pinned" in expandedPagers,
+                                onTogglePager = { togglePager("pinned") },
+                                menu = listOf(MenuAction("Reorder…", ZIcons.Sort) { reorder = true }),
+                                decorations = pinnedDecorations,
+                                activity = true,
+                            )
+                        }
+                        if (activityPage.list.isNotEmpty()) {
+                            group(
+                                ActivityList.Section.LIST, "Activity", activityPage.list.map { it.row }, actions,
+                                collapsed = ActivityList.Section.LIST in collapsedGroups,
+                                onToggle = { model.setGroupCollapsed(ActivityList.Section.LIST, ActivityList.Section.LIST !in collapsedGroups) },
+                                decorations = activityPage.decorations,
+                                activity = true,
+                            )
+                        }
+                        if (activityPage.working.isNotEmpty()) {
+                            group(
+                                ActivityList.Section.WORKING, "Working", activityPage.working.map { it.row }, actions,
+                                collapsed = ActivityList.Section.WORKING !in activityOpenShelves,
+                                onToggle = { model.setActivityShelfOpen(ActivityList.Section.WORKING, ActivityList.Section.WORKING !in activityOpenShelves) },
+                                decorations = activityPage.decorations,
+                                activity = true,
+                            )
+                        }
+                        if (activityPage.asleep.isNotEmpty()) {
+                            group(
+                                ActivityList.Section.ASLEEP, "Asleep", activityPage.asleep.map { it.row }, actions,
+                                collapsed = ActivityList.Section.ASLEEP !in activityOpenShelves,
+                                onToggle = { model.setActivityShelfOpen(ActivityList.Section.ASLEEP, ActivityList.Section.ASLEEP !in activityOpenShelves) },
+                                decorations = activityPage.decorations,
+                                activity = true,
+                            )
+                        }
+                        if (archivedRows.isNotEmpty()) {
+                            activityArchivedShelf(
+                                model, archivedRows,
+                                open = ActivityList.Section.ARCHIVED in activityOpenShelves,
+                                onToggle = { model.setActivityShelfOpen(ActivityList.Section.ARCHIVED, ActivityList.Section.ARCHIVED !in activityOpenShelves) },
+                                shown = archivedShown,
+                                onShowMore = { archivedShown += ActivityList.ARCHIVED_STEP },
+                                onOpen = onOpen,
+                            )
+                        }
+                    } else {
                         if (pinned.isNotEmpty()) {
                             group(
                                 "pinned", "Pinned", pinned, actions,
@@ -416,7 +487,10 @@ fun SessionsScreen(
                     Filter.Pinned -> group("f", null, pinned, actions)
                 }
                 val empty = when (filter) {
-                    Filter.All -> pinned.isEmpty() && front.sections.all { it.sessions.none(::listsAmongChats) } && recent.isEmpty()
+                    Filter.All -> {
+                        val noChats = pinned.isEmpty() && front.sections.all { it.sessions.none(::listsAmongChats) } && recent.isEmpty()
+                        if (activityOn) noChats && archivedRows.isEmpty() else noChats
+                    }
                     Filter.NeedsYou -> counts.second == 0
                     Filter.Working -> counts.first == 0
                     Filter.Pinned -> pinned.isEmpty()
@@ -431,20 +505,31 @@ fun SessionsScreen(
             account = model.accountName,
             actions = searchActions,
             menu = { open, dismiss ->
-                ActionMenu(
+                GroupedActionMenu(
                     open,
                     dismiss,
-                    listOf(
-                        MenuAction("New section…", ZIcons.Folder) { newSection = "" },
-                        MenuAction("Collapse all", ZIcons.Collapse) {
-                            val front = ws?.front ?: return@MenuAction
-                            for (section in front.sections) if (!section.collapsed) model.setSectionCollapsed(section.id, true)
-                            val local = listOf("bots", "pinned", "recent") +
-                                if (groupByProject) projectGroups(front.recent.filter(::listsAmongChats), ws.projects).map { it.id } else emptyList()
-                            local.forEach { model.setGroupCollapsed(it, true) }
+                    groups = listOf(
+                        listOf(
+                            MenuAction("Activity", ZIcons.List, checked = activityOn) { model.setActivityOn(!activityOn) },
+                            MenuAction("Activity settings…", ZIcons.Settings) { showActivitySettings = true },
+                        ),
+                        buildList {
+                            if (!activityOn) add(MenuAction("New section…", ZIcons.Folder) { newSection = "" })
+                            add(MenuAction("Collapse all", ZIcons.Collapse) {
+                                val front = ws?.front ?: return@MenuAction
+                                for (section in front.sections) if (!section.collapsed) model.setSectionCollapsed(section.id, true)
+                                if (activityOn) {
+                                    listOf("bots", "pinned", ActivityList.Section.LIST).forEach { model.setGroupCollapsed(it, true) }
+                                    model.closeActivityShelves()
+                                } else {
+                                    val local = listOf("bots", "pinned", "recent") +
+                                        if (groupByProject) projectGroups(front.recent.filter(::listsAmongChats), ws.projects).map { it.id } else emptyList()
+                                    local.forEach { model.setGroupCollapsed(it, true) }
+                                }
+                            })
+                            if (!activityOn) add(MenuAction("Group by project", ZIcons.Project, checked = groupByProject) { model.setGroupByProject(!groupByProject) })
                         },
-                        MenuAction("Group by project", ZIcons.Project, checked = groupByProject) { model.setGroupByProject(!groupByProject) },
-                        MenuAction("Archived", ZIcons.Archive, onClick = onArchived),
+                        listOf(MenuAction("Archived", ZIcons.Archive, onClick = onArchived)),
                     ),
                 )
             },
@@ -466,6 +551,7 @@ fun SessionsScreen(
         }
     }
     if (reorder && ws != null) ReorderPinsSheet(model, ws.front.pinned.filter(::listsAmongChats)) { reorder = false }
+    if (showActivitySettings) ActivitySettingsSheet(model) { showActivitySettings = false }
 }
 
 /** What a session row can do, shared by every group on the page. */
@@ -493,6 +579,46 @@ internal fun groupPager(rowCount: Int, expanded: Boolean): GroupPager = when {
     else -> GroupPager.MORE
 }
 
+@Composable
+private fun LazyItemScope.GroupHeader(
+    title: String,
+    count: Int,
+    collapsed: Boolean,
+    onToggle: (() -> Unit)?,
+    menu: List<MenuAction>,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.animateItem()) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = { onToggle?.invoke() },
+                    onLongClick = if (menu.isNotEmpty()) ({ open = true }) else null,
+                )
+                .padding(start = 28.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Spacer(Modifier.width(8.dp))
+                Text("$count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (menu.isNotEmpty()) {
+                IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
+                    ZIcon(ZIcons.More, "$title options", Modifier.size(18.dp))
+                }
+            }
+            if (onToggle != null) {
+                IconButton(onClick = onToggle, modifier = Modifier.size(32.dp)) {
+                    ZIcon(if (collapsed) ZIcons.ChevronDown else ZIcons.ChevronUp, if (collapsed) "Expand" else "Collapse", Modifier.size(18.dp))
+                }
+            }
+        }
+        Box(Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 20.dp)) { ActionMenu(open, { open = false }, menu) }
+    }
+}
+
 private fun LazyListScope.group(
     id: String,
     title: String?,
@@ -503,40 +629,11 @@ private fun LazyListScope.group(
     pagerExpanded: Boolean = false,
     onTogglePager: (() -> Unit)? = null,
     menu: List<MenuAction> = emptyList(),
+    decorations: Map<String, ActivityList.Decoration> = emptyMap(),
+    activity: Boolean = false,
 ) {
     if (title != null) {
-        item("h-$id") {
-            var open by remember { mutableStateOf(false) }
-            Box(Modifier.animateItem()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .combinedClickable(
-                            onClick = { onToggle?.invoke() },
-                            onLongClick = if (menu.isNotEmpty()) ({ open = true }) else null,
-                        )
-                        .padding(start = 28.dp, end = 12.dp, top = 20.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, style = MaterialTheme.typography.titleSmallEmphasized, color = MaterialTheme.colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        Spacer(Modifier.width(8.dp))
-                        Text("${rows.size}", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (menu.isNotEmpty()) {
-                        IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
-                            ZIcon(ZIcons.More, "$title options", Modifier.size(18.dp))
-                        }
-                    }
-                    if (onToggle != null) {
-                        IconButton(onClick = onToggle, modifier = Modifier.size(32.dp)) {
-                            ZIcon(if (collapsed) ZIcons.ChevronDown else ZIcons.ChevronUp, if (collapsed) "Expand" else "Collapse", Modifier.size(18.dp))
-                        }
-                    }
-                }
-                Box(Modifier.align(Alignment.TopEnd).padding(end = 12.dp, top = 20.dp)) { ActionMenu(open, { open = false }, menu) }
-            }
-        }
+        item("h-$id") { GroupHeader(title, rows.size, collapsed, onToggle, menu) }
     } else {
         item("h-$id") { Spacer(Modifier.height(8.dp)) }
     }
@@ -545,12 +642,39 @@ private fun LazyListScope.group(
     val shownRows = if (pager == GroupPager.MORE) rows.take(GROUP_SHOWN_WHEN_COLLAPSED) else rows
     itemsIndexed(shownRows, key = { _, r -> "$id/${r.id}" }) { i, row ->
         Box(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)) {
-            SwipeableSessionRow(row, i, shownRows.size, actions)
+            SwipeableSessionRow(row, i, shownRows.size, actions, decorations[row.id], activity)
         }
     }
     if (pager != GroupPager.NONE) {
         item("pager-$id") {
             GroupPagerRow(pager, rows.size - GROUP_SHOWN_WHEN_COLLAPSED, onTogglePager!!)
+        }
+    }
+}
+
+/** Activity's Archived shelf: folded until opened, ten rows then 25 more a tap (iOS's shelf). */
+private fun LazyListScope.activityArchivedShelf(
+    model: AppModel,
+    rows: List<SessionRow>,
+    open: Boolean,
+    onToggle: () -> Unit,
+    shown: Int,
+    onShowMore: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    item("h-${ActivityList.Section.ARCHIVED}") {
+        GroupHeader("Archived", rows.size, collapsed = !open, onToggle = onToggle, menu = emptyList())
+    }
+    if (!open) return
+    val visible = rows.take(shown)
+    itemsIndexed(visible, key = { _, r -> "${ActivityList.Section.ARCHIVED}/${r.id}" }) { i, row ->
+        Box(Modifier.animateItem().padding(horizontal = 16.dp).padding(bottom = ListItemDefaults.SegmentedGap)) {
+            ArchivedRow(model, row, i, visible.size, onOpen)
+        }
+    }
+    if (rows.size > visible.size) {
+        item("pager-${ActivityList.Section.ARCHIVED}") {
+            GroupPagerRow(GroupPager.MORE, rows.size - visible.size, onShowMore)
         }
     }
 }
@@ -573,18 +697,38 @@ private fun GroupPagerRow(pager: GroupPager, moreCount: Int, onClick: () -> Unit
     }
 }
 
-/** Swipe right to pin (or unpin), left to archive. */
+/** Swipe right to pin (or unpin), left to archive — or, in Activity, Sleep/Wake. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions: RowActions) {
+private fun SwipeableSessionRow(
+    row: SessionRow,
+    index: Int,
+    count: Int,
+    actions: RowActions,
+    decoration: ActivityList.Decoration? = null,
+    activity: Boolean = false,
+) {
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
     val shape = segmentedShapes(index, count).shape
+    var sleepSheet by remember { mutableStateOf(false) }
+    var customSleep by remember { mutableStateOf(false) }
+    val asleep = row.sleepUntilMs != null
     SwipeToDismissBox(
         state = state,
         onDismiss = {
             when (it) {
-                SwipeToDismissBoxValue.EndToStart -> actions.archive(row)
+                SwipeToDismissBoxValue.EndToStart -> if (activity) {
+                    if (asleep) {
+                        actions.model.wake(row.id)
+                        scope.launch { state.reset() }
+                    } else {
+                        scope.launch { state.reset() }
+                        sleepSheet = true
+                    }
+                } else {
+                    actions.archive(row)
+                }
                 SwipeToDismissBoxValue.StartToEnd -> {
                     actions.model.setPinned(row.id, !row.pinned)
                     scope.launch { state.reset() }
@@ -594,25 +738,62 @@ private fun SwipeableSessionRow(row: SessionRow, index: Int, count: Int, actions
         },
         backgroundContent = {
             val pinning = state.dismissDirection == SwipeToDismissBoxValue.StartToEnd
-            Surface(
-                Modifier.fillMaxSize(),
-                shape = shape,
-                color = if (pinning) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
-            ) {
+            val icon = when {
+                pinning -> ZIcons.Pin
+                activity && asleep -> ZIcons.Sun
+                activity -> ZIcons.Moon
+                else -> ZIcons.Archive
+            }
+            val label = when {
+                pinning -> if (row.pinned) "Unpin" else "Pin"
+                activity && asleep -> "Wake"
+                activity -> "Sleep"
+                else -> "Archive"
+            }
+            val container = when {
+                pinning -> MaterialTheme.colorScheme.secondaryContainer
+                activity -> MaterialTheme.colorScheme.primaryContainer
+                else -> MaterialTheme.colorScheme.tertiaryContainer
+            }
+            val content = when {
+                pinning -> MaterialTheme.colorScheme.onSecondaryContainer
+                activity -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onTertiaryContainer
+            }
+            Surface(Modifier.fillMaxSize(), shape = shape, color = container) {
                 Box(
                     Modifier.padding(horizontal = 28.dp),
                     contentAlignment = if (pinning) Alignment.CenterStart else Alignment.CenterEnd,
                 ) {
-                    if (pinning) {
-                        ZIcon(ZIcons.Pin, if (row.pinned) "Unpin" else "Pin", tint = MaterialTheme.colorScheme.onSecondaryContainer)
-                    } else {
-                        ZIcon(ZIcons.Archive, "Archive", tint = MaterialTheme.colorScheme.onTertiaryContainer)
-                    }
+                    ZIcon(icon, label, tint = content)
                 }
             }
         },
     ) {
-        SessionItem(row, index, count, actions)
+        SessionItem(
+            row, index, count, actions, decoration, activity,
+            onSleep = if (activity) ({ sleepSheet = true }) else null,
+        )
+    }
+    if (sleepSheet) {
+        SleepUntilSheet(
+            actions.model, row,
+            onDismiss = { sleepSheet = false },
+            onCustom = {
+                sleepSheet = false
+                customSleep = true
+            },
+        )
+    }
+    if (customSleep) {
+        SleepPickerSheet(
+            chatTitle = row.title,
+            onDismiss = { customSleep = false },
+            onSleep = { untilMs ->
+                actions.model.sleep(row.id, untilMs)
+                customSleep = false
+            },
+        )
     }
 }
 
@@ -622,7 +803,15 @@ fun cardColor() = if (LocalDarkTheme.current) MaterialTheme.colorScheme.surfaceC
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions) {
+fun SessionItem(
+    row: SessionRow,
+    index: Int,
+    count: Int,
+    actions: RowActions,
+    decoration: ActivityList.Decoration? = null,
+    activity: Boolean = false,
+    onSleep: (() -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
@@ -649,7 +838,7 @@ fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions) {
                     ) {
                         UnreadPill(row.unreadCount)
                         SubagentsPill(runningThreadCount(row.runningSubagents, row.workingSideChats))
-                        StatusLabel(row)
+                        StatusLabel(row, decoration)
                     }
                     row.pullRequest?.let { PrBadge(it.number, it.state) }
                 }
@@ -665,12 +854,22 @@ fun SessionItem(row: SessionRow, index: Int, count: Int, actions: RowActions) {
         ActionMenu(
             menu,
             { menu = false },
-            listOf(
-                MenuAction(if (row.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(row.id, !row.pinned) },
-                MenuAction("Move to section…", ZIcons.Folder) { moving = true },
-                MenuAction("Rename…", ZIcons.Rename) { renaming = true },
-                MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) },
-            ),
+            buildList {
+                add(MenuAction(if (row.pinned) "Unpin" else "Pin", ZIcons.Pin) { model.setPinned(row.id, !row.pinned) })
+                if (!activity) add(MenuAction("Move to section…", ZIcons.Folder) { moving = true })
+                add(MenuAction("Rename…", ZIcons.Rename) { renaming = true })
+                if (activity) {
+                    if (row.sleepUntilMs != null) {
+                        add(MenuAction("Wake", ZIcons.Sun) { model.wake(row.id) })
+                    } else if (onSleep != null) {
+                        add(MenuAction("Sleep", ZIcons.Moon) { onSleep() })
+                    }
+                    if (row.waitsOnProcess) {
+                        add(MenuAction("Stop Waiting", ZIcons.Close) { model.stopWaiting(row.id) })
+                    }
+                }
+                add(MenuAction("Archive", ZIcons.Archive, destructive = true) { actions.archive(row) })
+            },
         )
         ChoiceMenu(
             moving,
@@ -1108,5 +1307,94 @@ private fun EmptyState(filter: Filter) {
             },
             style = MaterialTheme.typography.titleLarge,
         )
+    }
+}
+
+/** Settings → Activity on iOS, as a sheet from the Sessions menu. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ActivitySettingsSheet(model: AppModel, onDismiss: () -> Unit) {
+    val sheet = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val on by model.activityOn.collectAsState()
+    val working by model.activityWorkingShelf.collectAsState()
+    val archiveAfter by model.activityArchiveAfter.collectAsState()
+    var choosingArchive by remember { mutableStateOf(false) }
+    androidx.compose.material3.ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheet,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
+            Text(
+                "Activity",
+                style = MaterialTheme.typography.headlineSmallEmphasized,
+                modifier = Modifier.padding(start = 8.dp, bottom = 12.dp),
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)) {
+                SegmentedListItem(
+                    onClick = { model.setActivityOn(!on) },
+                    shapes = segmentedShapes(0, 4),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.List) },
+                    supportingContent = { Text("One list of chats that need you, the latest at the top.") },
+                    trailingContent = { Switch(checked = on, onCheckedChange = { model.setActivityOn(it) }) },
+                ) { Text("Activity sidebar") }
+                SegmentedListItem(
+                    onClick = { if (on) model.setActivityWorkingShelf(!working) },
+                    shapes = segmentedShapes(1, 4),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Fold) },
+                    supportingContent = { Text("Running chats and those waiting on work that wakes them") },
+                    trailingContent = {
+                        Switch(checked = working, onCheckedChange = { if (on) model.setActivityWorkingShelf(it) }, enabled = on)
+                    },
+                    modifier = Modifier.alpha(if (on) 1f else 0.45f),
+                ) { Text("Fold working chats into Working") }
+                SegmentedListItem(
+                    onClick = {},
+                    shapes = segmentedShapes(2, 4),
+                    colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                    leadingContent = { IconTile(ZIcons.Moon) },
+                    supportingContent = { Text("Swipe or touch and hold a chat") },
+                    modifier = Modifier.alpha(if (on) 1f else 0.45f),
+                ) { Text("Sleep") }
+                Box {
+                    SegmentedListItem(
+                        onClick = { if (on) choosingArchive = true },
+                        shapes = segmentedShapes(3, 4),
+                        colors = ListItemDefaults.segmentedColors(containerColor = cardColor()),
+                        leadingContent = { IconTile(ZIcons.Archive) },
+                        supportingContent = { Text("Chats idle longer than this move to Archived") },
+                        trailingContent = {
+                            Text(
+                                ActivityList.archiveAfterLabel(archiveAfter),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
+                        modifier = Modifier.alpha(if (on) 1f else 0.45f),
+                    ) { Text("Archive idle chats") }
+                    ChoiceMenu(
+                        choosingArchive,
+                        { choosingArchive = false },
+                        listOf(
+                            MenuSection(
+                                "Archive idle chats",
+                                ActivityList.archiveAfterChoices.map { days ->
+                                    MenuChoice(ActivityList.archiveAfterLabel(days), days == archiveAfter) { model.setActivityArchiveAfter(days) }
+                                },
+                            ),
+                        ),
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Swipe a chat, or touch and hold it, and choose Sleep to put it in Asleep until a time you pick, on every device. It wakes early if it asks you something, needs an approval or fails, and comes back to the top. Pinned, working and asleep chats stay out of auto-archive, as do chats waiting on you.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+        }
     }
 }

@@ -62,6 +62,8 @@ object ZIcons {
     val Chat = R.drawable.zi_chat_round_line
     val Refresh = R.drawable.zi_refresh
     val Text = R.drawable.zi_document
+    /** The `fx` mark: Math settings. */
+    val Math = R.drawable.zi_fx_mark
     val Image = R.drawable.zi_file_image
     val Link = R.drawable.zi_arrow_up_right
     val Share = R.drawable.zi_share
@@ -101,6 +103,8 @@ object ZIcons {
     val GitHub = R.drawable.zi_github
     val Zeron = R.drawable.zi_zeron
     val Menu = R.drawable.zi_menu
+    val List = R.drawable.zi_list
+    val Fold = R.drawable.zi_fold_vertical
 }
 
 @Composable

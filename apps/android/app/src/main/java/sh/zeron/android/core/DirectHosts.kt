@@ -12,6 +12,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import uniffi.zeron_core.Credentials
+import uniffi.zeron_core.DiscoveredHost
 import uniffi.zeron_core.PairedHost
 
 /**
@@ -133,6 +134,47 @@ data class DirectHostBook(
         }
     }
 }
+
+/**
+ * The automatic sweep for hosts on this phone's tailnet or LAN (issue #9):
+ * scanning while the probes run, then either the hosts that answered or why
+ * the sweep failed. An empty answer is ordinary on a phone, which ships no
+ * Tailscale CLI, and is not an error.
+ */
+data class DirectHostDiscovery(
+    val scanning: Boolean = false,
+    val scanned: Boolean = false,
+    val hosts: List<DiscoveredHost> = emptyList(),
+    val error: String? = null,
+) {
+    val empty: Boolean get() = scanned && !scanning && error == null && hosts.isEmpty()
+
+    companion object {
+        val Idle = DirectHostDiscovery()
+
+        fun scanning(): DirectHostDiscovery = DirectHostDiscovery(scanning = true)
+
+        fun found(hosts: List<DiscoveredHost>): DirectHostDiscovery =
+            DirectHostDiscovery(scanned = true, hosts = hosts)
+
+        fun failed(message: String): DirectHostDiscovery =
+            DirectHostDiscovery(scanned = true, error = message)
+    }
+}
+
+/** The name a discovered host shows; its dial address when it gave no name. */
+fun DiscoveredHost.displayTitle(): String = name.takeIf { it.isNotBlank() } ?: host
+
+/** The secondary line an iOS/desktop discovery row reads: address, platform, "Not paired". */
+fun DiscoveredHost.discoverySubtitle(): String =
+    listOfNotNull(
+        host + (if (port == 0.toUShort()) "" else ":$port"),
+        platform?.takeIf { it.isNotBlank() },
+        "Not paired",
+    ).joinToString(" · ")
+
+/** Whether this host published the pin that lets a phone ask it to pair by approval. */
+fun DiscoveredHost.canAskToPair(): Boolean = fingerprint?.length == 64
 
 /**
  * The host book on disk, sealed with a Keystore key exactly as

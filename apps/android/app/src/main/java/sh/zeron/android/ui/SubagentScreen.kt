@@ -105,11 +105,14 @@ fun SubagentScreen(
     val transcript = remember(docId) { TranscriptState() }
     var unavailable by remember { mutableStateOf(false) }
     val density = LocalDensity.current.density
+    val math by model.math.collectAsState()
     DisposableEffect(docId) {
+        transcript.applyMath(model.math.value)
         if (!transcript.engine.attachSubagent(core, parentId, docId, !running)) unavailable = true
         model.row(rootChatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
         onDispose { transcript.close() }
     }
+    LaunchedEffect(math) { transcript.applyMath(math) }
     val seenRows by remember { derivedStateOf { (transcript.frame?.rowCount() ?: 0u) > 0u } }
     // Nothing arrives (host offline, doc gone): say so instead of spinning.
     LaunchedEffect(docId) {

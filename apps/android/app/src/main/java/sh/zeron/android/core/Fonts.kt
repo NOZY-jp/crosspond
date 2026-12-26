@@ -3,10 +3,13 @@ package sh.zeron.android.core
 import android.content.res.AssetManager
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.fonts.Font as AndroidFont
 import uniffi.zeron_core.FaceData
 import uniffi.zeron_core.FaceRole
 import uniffi.zeron_core.PlatformMeasurer
 import uniffi.zeron_core.TextSystem
+import uniffi.zeron_core.mathFontData
+import java.nio.ByteBuffer
 
 /**
  * The bundled faces. Rust measures the exact bytes Skia draws with (the same
@@ -54,6 +57,31 @@ object Fonts {
         isSubpixelText = true
         isLinearText = true
         if (!ligatures) fontFeatureSettings = "'liga' 0, 'calt' 0"
+    }
+
+    private val mathLock = Any()
+    private val mathFonts = HashMap<Int, AndroidFont?>()
+    private val mathBuffers = HashMap<Int, ByteBuffer>()
+
+    /**
+     * The core's math face `index` (`math_font_data`), copied once on first
+     * use — a face nobody picks is never copied out of the core. Glyphs draw
+     * by id at any size, so one face serves every formula size.
+     */
+    fun mathFont(index: Int): AndroidFont? = synchronized(mathLock) {
+        if (mathFonts.containsKey(index)) return mathFonts[index]
+        val font = runCatching {
+            val data = mathFontData(index.toUByte())
+            if (data.isEmpty()) return@runCatching null
+            val buffer = ByteBuffer.allocateDirect(data.size)
+            buffer.put(data)
+            buffer.flip()
+            val face = AndroidFont.Builder(buffer).build()
+            mathBuffers[index] = buffer
+            face
+        }.getOrNull()
+        mathFonts[index] = font
+        font
     }
 }
 

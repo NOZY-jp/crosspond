@@ -56,6 +56,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -168,6 +169,8 @@ fun Composer(
     openModelPicker: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
+    val workspace by model.workspace.collectAsState()
+    val mentionBots = remember(workspace) { mentionBotList(workspace) }
     // The model picker lives here, not in the chips: those leave with the expanded card.
     var picker by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
@@ -179,6 +182,11 @@ fun Composer(
     SessionModelPicker(client, c, row, picker, onDismiss = { picker = false })
     val focus = remember { FocusRequester() }
     var error by remember { mutableStateOf<String?>(null) }
+    // Choosing Reply in the transcript puts the caret in the draft (iOS
+    // `composer.becomeFirstResponder`).
+    LaunchedEffect(draft.replyTarget?.id) {
+        if (draft.replyTarget != null) focus.requestFocus()
+    }
     // Steer is the built-in default (ADR 0075 / #482). The core resolves the
     // chat's bot row over the host's setting over that default (#494); the
     // person's pick in the chip persists through the shared host API and wins
@@ -256,6 +264,9 @@ fun Composer(
     fun beginEdit(id: String) {
         if (editPending) return
         editPending = true
+        // A reply staged for a new message has nothing to do with a queued
+        // one being edited; it would ride the wrong text.
+        draft.replyTarget = null
         scope.launch {
             try {
                 if (editingId != null) {
@@ -289,11 +300,29 @@ fun Composer(
         }
     }
 
+    /** Hand a sent message's `@handles` to the bots it names (`MentionBots`),
+     * as iOS `CoreSessionSource.deliverMentions` does; unresolved handles
+     * come back in the host's own words. */
+    fun deliverMentions(text: String) {
+        if (handle.botMentions(text).isEmpty()) return
+        scope.launch {
+            runCatching { handle.mentionBots(text) }
+                .onSuccess { result -> result.unresolved.firstOrNull()?.let { model.toast(it.describe) } }
+                .onFailure { model.toast("Couldn't reach the bots: ${it.message ?: it}") }
+        }
+    }
+
     fun send() {
         if (!draft.hasContent) return
         if (editingId != null) {
             finishEdit(draft.encoded())
             restoreStash()
+            return
+        }
+        // A reply rides a fresh run only: Queue and Steer refuse it in the
+        // core (upstream #597). Keep the draft and quote, and say why.
+        replyBusyNotice(draft.replyTarget != null, running)?.let {
+            error = it
             return
         }
         if (!beforeSend()) return
@@ -309,14 +338,14 @@ fun Composer(
                     draft.images.map { it.outgoing },
                     null,
                     if (running && effective == Delivery.Steer) BusyPolicy.STEER else BusyPolicy.QUEUE,
-                    // (Answering an entry is iOS-only for now: Android sends a fresh turn.)
-                    null,
+                    draft.replyTarget,
                 ),
             )
             model.noteDeliveryActivity()
             draft.clear()
             model.drafts.save(c.chatId, "")
             error = null
+            deliverMentions(body)
             // Stop-and-send is one-shot; Queue/Steer is the person's choice.
             if (delivery == Delivery.Interrupt) {
                 sendModeState = sendModeState.forHost(hostId).afterInterrupt()
@@ -349,11 +378,26 @@ fun Composer(
         }
     }
 
+    // While an `@query` is open the suggestion list owns that token; warnings
+    // are for finished tokens (after a space or on send), so a file query like
+    // `@lay` is never called an unknown bot.
+    val mentionWarnings = remember(draft.value, editingId, mentionBots) {
+        if (editingId != null || '@' !in draft.text || draft.activeQuery() != null) emptyList()
+        else draftMentionWarnings(
+            botHandlesNotFileMentions(
+                runCatching { handle.botMentions(draft.text) }.getOrDefault(emptyList()),
+                draft.fileTokens(),
+            ),
+            mentionBots,
+        )
+    }
+
     Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
         if (c.queue.isNotEmpty()) QueuePanel(c.queue, handle, editingId, onEdit = ::beginEdit)
-        MentionSuggestions(draft, search = { q ->
+        MentionSuggestions(draft, bots = mentionBots, search = { q ->
             client.searchFiles(c.host.deviceId, c.chatId, null, q)
         })
+        MentionWarningStrip(mentionWarnings, modifier = Modifier.padding(bottom = 6.dp))
         error?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(start = 16.dp, bottom = 6.dp))
         }
@@ -362,6 +406,9 @@ fun Composer(
                 finishEdit(null)
                 restoreStash()
             })
+        }
+        draft.replyTarget?.let { target ->
+            ReplyStrip(target, onCancel = { draft.replyTarget = null }, modifier = Modifier.padding(bottom = 6.dp))
         }
         ComposerSurface(
             model = draft,

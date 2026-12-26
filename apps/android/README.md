@@ -229,7 +229,9 @@ adb shell am start -n sh.zeron.android/.MainActivity \
 | `--es route cloud` / `cloud:billing` / `cloud:repos` / `billing` / `providers[:cloud\|:<device id>]` / `accounts:cloud:<harness>` / `accounts:device:<id>:<harness>` / `new:cloud` / `welcome[:<step>]` | Cloud pages, a new session set to Cloud, the welcome pages |
 | `--es route scan` / `pair` | The QR pairing scanner or the prefilled pairing sheet over the signed-out welcome page (debuggable builds, screenshots) |
 | `--es scan-code <pairing>` | Behave as a QR code just read: validate the pairing string and hand it to the pairing sheet (debuggable builds) |
+| `--es host-discovery found\|empty\|error\|loading\|legacy` | What the Hosts page's tailnet sweep returns: discovered hosts, no hosts, an error, a slow sweep, or an older host without a pin (debuggable builds, screenshots/tests) |
 | `--ez cloud true` | Offer Cloud in the demo (its pages read the demo's Cloud) |
+| `--ez activity true` / `--ez activity false` | Start with Home Activity on or off (debuggable builds, screenshots); off falls back to the normal list |
 | `--es companion companions` / `terminal` / `side-chat:<id>` / `subagent:<tool id>` / `model-picker` | With `route chat:<id>`, open the companions sheet, a terminal, a side chat, a subagent or the model picker over it (`model-picker` also works with `route new`) |
 | `--es companion tasks-tray` / `threads-tray` / `bot-info` | With `route chat:<bot chat id>`, open the bot chat's Tasks/Threads tray or its Bot Info sheet |
 | `--ez terminal-demo true` | The opened terminal types a short script (screenshots) |

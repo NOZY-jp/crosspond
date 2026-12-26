@@ -85,6 +85,8 @@ data class LaunchOptions(
     val cloud: Boolean = false,
     val wallpaper: String? = null,
     val wallpaperEffect: String? = null,
+    /** `--ez activity true|false`: start with Home Activity on or off (debuggable builds, screenshots). */
+    val activity: Boolean? = null,
     /** `--ez voice-preview true`: the scripted call (debuggable builds). */
     val voicePreview: Boolean = false,
     /** `--ez voice-stage true`: open the call stage at launch (with the preview). */
@@ -101,6 +103,8 @@ data class LaunchOptions(
     val noRelayLayer: Boolean = false,
     /** `--es send-on-open <text>`: with `route chat:<id>`, send this once the session is open, for rigs (debuggable builds). */
     val sendOnOpen: String? = null,
+    /** `--es host-discovery found|empty|error|loading`: what the hosts sweep returns, for screenshots (debuggable builds). */
+    val hostDiscovery: String? = null,
 )
 
 /**
@@ -175,6 +179,15 @@ class AppModel(private val app: Application) {
         settings.edit().putString("theme", value.mode.name).putBoolean("dynamicColor", value.dynamicColor).apply()
     }
 
+    /** How transcripts render LaTeX math (iOS parity, local to this phone). */
+    private val _math = MutableStateFlow(MathSettings.load(settings))
+    val math: StateFlow<MathSettings> = _math.asStateFlow()
+
+    fun setMath(value: MathSettings) {
+        _math.value = value
+        MathSettings.save(settings, value)
+    }
+
     /** Sessions grouped by project in place of the flat Recent list. */
     private val _groupByProject = MutableStateFlow(settings.getBoolean("groupByProject", false))
     val groupByProject: StateFlow<Boolean> = _groupByProject.asStateFlow()
@@ -200,6 +213,78 @@ class AppModel(private val app: Application) {
     val sessionUi = sh.zeron.android.ui.SessionUiStore<sh.zeron.android.ui.SessionUi>(
         onClose = { it.transcript.close() },
     )
+
+    /**
+     * Home Activity (iOS `ActivityList` / desktop Activity): one list of the
+     * chats that need you, with Working, Asleep and Archived shelves folded
+     * at its foot. Off by default; this phone's setting, like the others.
+     */
+    private val _activityOn = MutableStateFlow(settings.getBoolean("activityOn", false))
+    val activityOn: StateFlow<Boolean> = _activityOn.asStateFlow()
+
+    fun setActivityOn(on: Boolean) {
+        if (_activityOn.value == on) return
+        _activityOn.value = on
+        settings.edit().putBoolean("activityOn", on).apply()
+        lastActivitySweepMs = null
+        refreshWorkspace()
+    }
+
+    /** Activity folds chats under way (working, or waiting on work that will wake them) into Working. */
+    private val _activityWorkingShelf = MutableStateFlow(settings.getBoolean("activityWorkingShelf", true))
+    val activityWorkingShelf: StateFlow<Boolean> = _activityWorkingShelf.asStateFlow()
+
+    fun setActivityWorkingShelf(on: Boolean) {
+        if (_activityWorkingShelf.value == on) return
+        _activityWorkingShelf.value = on
+        settings.edit().putBoolean("activityWorkingShelf", on).apply()
+    }
+
+    /** Days a chat may sit idle before Activity archives it (0: never). */
+    private val _activityArchiveAfter = MutableStateFlow(settings.getInt("activityArchiveAfter", 0))
+    val activityArchiveAfter: StateFlow<Int> = _activityArchiveAfter.asStateFlow()
+
+    fun setActivityArchiveAfter(days: Int) {
+        if (_activityArchiveAfter.value == days) return
+        _activityArchiveAfter.value = days
+        settings.edit().putInt("activityArchiveAfter", days).apply()
+        lastActivitySweepMs = null
+        refreshWorkspace()
+    }
+
+    /** Activity's shelves start folded; the ones opened are kept on this phone. */
+    private val _activityOpenShelves = MutableStateFlow(settings.getStringSet("activityOpenShelves", emptySet())!!.toSet())
+    val activityOpenShelves: StateFlow<Set<String>> = _activityOpenShelves.asStateFlow()
+
+    fun setActivityShelfOpen(id: String, open: Boolean) {
+        val next = if (open) _activityOpenShelves.value + id else _activityOpenShelves.value - id
+        if (next == _activityOpenShelves.value) return
+        _activityOpenShelves.value = next
+        settings.edit().putStringSet("activityOpenShelves", next).apply()
+    }
+
+    fun closeActivityShelves() {
+        if (_activityOpenShelves.value.isEmpty()) return
+        _activityOpenShelves.value = emptySet()
+        settings.edit().putStringSet("activityOpenShelves", emptySet()).apply()
+    }
+
+    /** Chats brought back from Archived, by id: when (ms). Like iOS/desktop, so being old doesn't send one straight back. */
+    private val activityUnarchived: MutableMap<String, Long> = settings
+        .getStringSet("activityUnarchived", emptySet()).orEmpty()
+        .mapNotNull { item ->
+            val at = item.lastIndexOf('|')
+            if (at <= 0) null else item.substring(0, at) to (item.substring(at + 1).toLongOrNull() ?: return@mapNotNull null)
+        }
+        .toMap()
+        .toMutableMap()
+    private fun saveActivityUnarchived() {
+        settings.edit().putStringSet("activityUnarchived", activityUnarchived.map { "${it.key}|${it.value}" }.toSet()).apply()
+    }
+
+    private var lastActivitySweepMs: Long? = null
+    /** The archived chats the last sweep saw (null until the first: it only looks). */
+    private var sweptArchived: Set<String>? = null
 
     /** The demo keeps the new-session page in memory only: one run's leftovers must not seed the next. */
     private val persistsNewSession get() = !launch.demo
@@ -256,6 +341,7 @@ class AppModel(private val app: Application) {
     fun boot(options: LaunchOptions) {
         launch = options
         if (_client.value != null) return
+        options.activity?.let(::setActivityOn)
         if (options.signedOut) credentials.clear()
         // The demo starts from the in-memory defaults, never a real account's options.
         if (options.demo) lastDraft = NewSessionDraft()
@@ -543,6 +629,9 @@ class AppModel(private val app: Application) {
     suspend fun identifyHost(host: String, port: Int): DiscoveredHost? =
         uniffi.zeron_core.identifyDirectHost(host, port.toUShort())
 
+    /** Sweep this phone's tailnet for hosts that answer as Crosspond (issue #9). */
+    suspend fun discoverHosts(): List<DiscoveredHost> = uniffi.zeron_core.discoverHostsCore()
+
     val edgeUrl: String get() = launch.edge ?: authProductionEdgeUrl()
 
     private val deviceId: String
@@ -576,6 +665,8 @@ class AppModel(private val app: Application) {
         _client.value = null
         _workspace.value = null
         _connectivity.value = null
+        lastActivitySweepMs = null
+        sweptArchived = null
         clearBots()
         if (!wasDemo) {
             credentials.clear()
@@ -629,10 +720,59 @@ class AppModel(private val app: Application) {
 
     fun refreshWorkspace() {
         val client = _client.value ?: return
-        _workspace.value = client.workspace()
+        val ws = client.workspace()
+        _workspace.value = ws
+        sweepActivity(ws)
         rebuildBots(client)
         sweepFreshSideChats()
         pullBotLedgers()
+    }
+
+    /**
+     * Activity's auto-archive, at most once a minute (iOS `sweepIdle`, the
+     * desktop's sweep): each chat idle longer than the days set goes to
+     * Archived. Never one that's pinned, open now, asleep, woken, under way
+     * or needing you; nothing until the pins are known. A chat brought back
+     * from Archived counts as just moved, so being old doesn't send it back.
+     */
+    private fun sweepActivity(ws: WorkspaceSnapshot) {
+        val now = System.currentTimeMillis()
+        lastActivitySweepMs?.let { if (now - it < 60_000L) return }
+        if (!ws.pinsReady) return
+        lastActivitySweepMs = now
+        val active = (ws.front.pinned + ws.front.sections.flatMap { it.sessions } + ws.front.recent)
+            .filter(::listsAmongChats)
+            .distinctBy { it.id }
+        val here = active.mapTo(HashSet()) { it.id }
+        val archivedNow = ws.archived.mapTo(HashSet()) { it.id }
+        val was = sweptArchived
+        sweptArchived = archivedNow
+        var changed = false
+        if (was != null) {
+            for (id in here) {
+                if (id in was) {
+                    activityUnarchived[id] = now
+                    changed = true
+                }
+            }
+        }
+        for (id in activityUnarchived.keys.toList()) {
+            if (id !in here) {
+                activityUnarchived.remove(id)
+                changed = true
+            }
+        }
+        if (changed) saveActivityUnarchived()
+        val days = _activityArchiveAfter.value
+        if (was == null || !_activityOn.value || days <= 0) return
+        val cutoff = now - days * 86_400_000L
+        for (row in active) {
+            if (!ActivityList.archivesWhenIdle(row, open = row.id in openChats)) continue
+            val idleSince = maxOf(row.lastActivityMs, activityUnarchived[row.id] ?: Long.MIN_VALUE)
+            if (idleSince > 0L && idleSince < cutoff) {
+                attempt("auto-archive") { _client.value?.archiveSession(row.id) }
+            }
+        }
     }
 
     /** Every row the snapshot carries (bot chats and child threads included). */
@@ -880,6 +1020,50 @@ class AppModel(private val app: Application) {
     fun archive(id: String) {
         attempt("archive") { _client.value?.archiveSession(id) }
         toast("Archived", "Undo") { unarchive(id) }
+    }
+
+    /** Activity's Sleep: asleep until `untilMs` (Unix ms), on every device. */
+    fun sleep(id: String, untilMs: Long) {
+        val client = _client.value ?: return
+        try {
+            client.sleepSession(id, untilMs)
+            refreshWorkspace()
+        } catch (e: Exception) {
+            Log.w("Zeron", "sleep failed", e)
+            toast("Couldn't put this chat to sleep")
+        }
+    }
+
+    /** Activity's Wake: awake now. */
+    fun wake(id: String) {
+        val client = _client.value ?: return
+        try {
+            client.sleepSession(id, null)
+            refreshWorkspace()
+        } catch (e: Exception) {
+            Log.w("Zeron", "wake failed", e)
+            toast("Couldn't wake this chat")
+        }
+    }
+
+    /**
+     * Stop waiting on the background process its agent said it waits on
+     * (asked of the chat's host): its turn then reads as finished. Only
+     * offered when the row is waiting on a process (`waitsOnProcess`).
+     */
+    fun stopWaiting(id: String) {
+        val client = _client.value ?: return
+        if (row(id)?.waitsOnProcess != true) return
+        scope.launch {
+            try {
+                client.stopWaiting(id)
+            } catch (e: Exception) {
+                Log.w("Zeron", "stop waiting failed", e)
+                toast("Couldn't stop waiting")
+            } finally {
+                refreshWorkspace()
+            }
+        }
     }
 
     fun unarchive(id: String) = attempt("unarchive") { _client.value?.unarchiveSession(id) }

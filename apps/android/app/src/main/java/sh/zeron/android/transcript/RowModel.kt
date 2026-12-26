@@ -8,6 +8,8 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.fonts.Font as AndroidFont
+import android.os.Build
 import sh.zeron.android.core.Fonts
 import sh.zeron.android.design.TranscriptPalette
 import uniffi.zeron_core.BoxCorners
@@ -51,6 +53,9 @@ class RowModel(val display: RowDisplay) {
     val layers = display.scrollers.size + 1
     val runsByLayer: Array<IntArray>
     val boxesByLayer: Array<IntArray>
+    /** Math glyphs per layer, and the faces they paint from (nil: unknown face). */
+    val glyphsByLayer: Array<IntArray>
+    private val glyphFonts: Array<AndroidFont?>
     /** Overflow fades per layer, each with the runs painted through it. */
     val fadesByLayer: Array<List<Pair<Int, IntArray>>>
     private val faded: BooleanArray
@@ -60,6 +65,14 @@ class RowModel(val display: RowDisplay) {
         val boxes = Array(layers) { ArrayList<Int>() }
         display.runs.forEachIndexed { i, r -> runs[r.scroller?.let { it.toInt() + 1 } ?: 0].add(i) }
         display.boxes.forEachIndexed { i, b -> boxes[b.scroller?.let { it.toInt() + 1 } ?: 0].add(i) }
+        val glyphs = Array(layers) { ArrayList<Int>() }
+        display.glyphs.forEachIndexed { i, g -> glyphs[g.scroller?.let { it.toInt() + 1 } ?: 0].add(i) }
+        val faces = HashMap<Int, AndroidFont?>()
+        for (g in display.glyphs) {
+            val index = g.font.toInt()
+            if (!faces.containsKey(index)) faces[index] = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Fonts.mathFont(index) else null
+        }
+        glyphFonts = Array(display.glyphs.size) { faces[display.glyphs[it].font.toInt()] }
         val fades = Array(layers) { ArrayList<Pair<Int, IntArray>>() }
         val masked = BooleanArray(display.runs.size)
         display.fades.forEachIndexed { fi, f ->
@@ -74,6 +87,7 @@ class RowModel(val display: RowDisplay) {
         }
         runsByLayer = Array(layers) { runs[it].toIntArray() }
         boxesByLayer = Array(layers) { boxes[it].toIntArray() }
+        glyphsByLayer = Array(layers) { glyphs[it].toIntArray() }
         fadesByLayer = Array(layers) { fades[it] }
         faded = masked
     }
@@ -81,15 +95,21 @@ class RowModel(val display: RowDisplay) {
     /** Which runs to paint: `veilFrom` splits a streaming row into settled and fresh text. */
     sealed interface Pass {
         data object All : Pass
-        /** Only text in `[from, to)` (UTF-16), clipped at glyph edges; no boxes or fades. */
+        /** Only text and formulas at `[from, to)` (UTF-16), clipped at glyph edges; no chrome boxes or fades. */
         data class Range(val from: Int, val to: Int) : Pass
-        /** Boxes and overflow fades only (the text is drawn by ranges). */
+        /** Settled box chrome and overflow fades only (the text is drawn by ranges). */
         data object Chrome : Pass
     }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val eraser = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }
+    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        isSubpixelText = true
+        isLinearText = true
+    }
+    private val glyphIds = IntArray(1)
+    private val glyphPos = FloatArray(2)
     private val rect = RectF()
     private val path = Path()
 
@@ -98,59 +118,15 @@ class RowModel(val display: RowDisplay) {
         val hairline = 1f
         if (pass !is Pass.Range) {
             for (i in boxesByLayer[layer]) {
-                val b = display.boxes[i]
-                rect.set(b.x * d, b.y * d, (b.x + b.w) * d, (b.y + b.h) * d)
-                val r = b.radius * d
-                when (b.style) {
-                    BoxStyle.FILL -> {
-                        fill.color = palette[b.color]
-                        when (b.corners) {
-                            BoxCorners.ALL -> canvas.drawRoundRect(rect, r, r, fill)
-                            BoxCorners.NONE -> canvas.drawRect(rect, fill)
-                            else -> {
-                                val rr = minOf(r, minOf(rect.width(), rect.height()) / 2f)
-                                val top = if (b.corners == BoxCorners.TOP) rr else 0f
-                                val bottom = if (b.corners == BoxCorners.BOTTOM) rr else 0f
-                                path.reset()
-                                path.addRoundRect(rect, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), Path.Direction.CW)
-                                canvas.drawPath(path, fill)
-                            }
-                        }
-                    }
-                    BoxStyle.HAIRLINE -> {
-                        stroke.color = palette[b.color]
-                        stroke.strokeWidth = hairline
-                        rect.inset(hairline / 2, hairline / 2)
-                        val rr = maxOf(0f, r - hairline / 2)
-                        when (b.corners) {
-                            BoxCorners.ALL -> canvas.drawRoundRect(rect, rr, rr, stroke)
-                            BoxCorners.NONE -> {
-                                canvas.drawLine(rect.left, rect.top, rect.left, rect.bottom, stroke)
-                                canvas.drawLine(rect.right, rect.top, rect.right, rect.bottom, stroke)
-                            }
-                            else -> {
-                                val cr = minOf(rr, minOf(rect.width(), rect.height()) / 2f)
-                                path.reset()
-                                if (b.corners == BoxCorners.TOP) {
-                                    path.moveTo(rect.left, rect.bottom)
-                                    path.lineTo(rect.left, rect.top + cr)
-                                    path.quadTo(rect.left, rect.top, rect.left + cr, rect.top)
-                                    path.lineTo(rect.right - cr, rect.top)
-                                    path.quadTo(rect.right, rect.top, rect.right, rect.top + cr)
-                                    path.lineTo(rect.right, rect.bottom)
-                                } else {
-                                    path.moveTo(rect.left, rect.top)
-                                    path.lineTo(rect.left, rect.bottom - cr)
-                                    path.quadTo(rect.left, rect.bottom, rect.left + cr, rect.bottom)
-                                    path.lineTo(rect.right - cr, rect.bottom)
-                                    path.quadTo(rect.right, rect.bottom, rect.right, rect.bottom - cr)
-                                    path.lineTo(rect.right, rect.top)
-                                }
-                                canvas.drawPath(path, stroke)
-                            }
-                        }
-                    }
-                }
+                // A formula's rules veil with its glyphs; every other box is settled chrome.
+                if (pass is Pass.Chrome && display.boxes[i].start != null) continue
+                drawBox(canvas, i, d, palette, hairline)
+            }
+        } else {
+            for (i in boxesByLayer[layer]) {
+                val start = display.boxes[i].start?.toInt() ?: continue
+                if (start < pass.from || start >= pass.to) continue
+                drawBox(canvas, i, d, palette, hairline)
             }
         }
         for (i in runsByLayer[layer]) {
@@ -177,7 +153,83 @@ class RowModel(val display: RowDisplay) {
             drawRun(canvas, i, d, fonts, palette)
             if (clipped) canvas.restore()
         }
+        if (pass !is Pass.Chrome) {
+            for (i in glyphsByLayer[layer]) {
+                val start = display.glyphs[i].start.toInt()
+                if (pass is Pass.Range && (start < pass.from || start >= pass.to)) continue
+                drawGlyph(canvas, i, d, palette)
+            }
+        }
         if (pass !is Pass.Range) drawFades(canvas, layer, d, fonts, palette)
+    }
+
+    private fun drawBox(canvas: Canvas, i: Int, d: Float, palette: TranscriptPalette, hairline: Float) {
+        val b = display.boxes[i]
+        rect.set(b.x * d, b.y * d, (b.x + b.w) * d, (b.y + b.h) * d)
+        val r = b.radius * d
+        when (b.style) {
+            BoxStyle.FILL -> {
+                fill.color = palette[b.color]
+                when (b.corners) {
+                    BoxCorners.ALL -> canvas.drawRoundRect(rect, r, r, fill)
+                    BoxCorners.NONE -> canvas.drawRect(rect, fill)
+                    else -> {
+                        val rr = minOf(r, minOf(rect.width(), rect.height()) / 2f)
+                        val top = if (b.corners == BoxCorners.TOP) rr else 0f
+                        val bottom = if (b.corners == BoxCorners.BOTTOM) rr else 0f
+                        path.reset()
+                        path.addRoundRect(rect, floatArrayOf(top, top, top, top, bottom, bottom, bottom, bottom), Path.Direction.CW)
+                        canvas.drawPath(path, fill)
+                    }
+                }
+            }
+            BoxStyle.HAIRLINE -> {
+                stroke.color = palette[b.color]
+                stroke.strokeWidth = hairline
+                rect.inset(hairline / 2, hairline / 2)
+                val rr = maxOf(0f, r - hairline / 2)
+                when (b.corners) {
+                    BoxCorners.ALL -> canvas.drawRoundRect(rect, rr, rr, stroke)
+                    BoxCorners.NONE -> {
+                        canvas.drawLine(rect.left, rect.top, rect.left, rect.bottom, stroke)
+                        canvas.drawLine(rect.right, rect.top, rect.right, rect.bottom, stroke)
+                    }
+                    else -> {
+                        val cr = minOf(rr, minOf(rect.width(), rect.height()) / 2f)
+                        path.reset()
+                        if (b.corners == BoxCorners.TOP) {
+                            path.moveTo(rect.left, rect.bottom)
+                            path.lineTo(rect.left, rect.top + cr)
+                            path.quadTo(rect.left, rect.top, rect.left + cr, rect.top)
+                            path.lineTo(rect.right - cr, rect.top)
+                            path.quadTo(rect.right, rect.top, rect.right, rect.top + cr)
+                            path.lineTo(rect.right, rect.bottom)
+                        } else {
+                            path.moveTo(rect.left, rect.top)
+                            path.lineTo(rect.left, rect.bottom - cr)
+                            path.quadTo(rect.left, rect.bottom, rect.left + cr, rect.bottom)
+                            path.lineTo(rect.right - cr, rect.bottom)
+                            path.quadTo(rect.right, rect.bottom, rect.right, rect.bottom - cr)
+                            path.lineTo(rect.right, rect.top)
+                        }
+                        canvas.drawPath(path, stroke)
+                    }
+                }
+            }
+        }
+    }
+
+    /** One math glyph, its origin (baseline) on (`x`, `y`), at the glyph's size. */
+    private fun drawGlyph(canvas: Canvas, i: Int, d: Float, palette: TranscriptPalette) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val g = display.glyphs[i]
+        val font = glyphFonts[i] ?: return
+        glyphPaint.color = palette[g.color]
+        glyphPaint.textSize = g.size * d
+        glyphIds[0] = g.glyph.toInt()
+        glyphPos[0] = g.x * d
+        glyphPos[1] = g.y * d
+        canvas.drawGlyphs(glyphIds, 0, glyphPos, 0, 1, font, glyphPaint)
     }
 
     private fun drawRun(canvas: Canvas, i: Int, d: Float, fonts: StyleFonts, palette: TranscriptPalette, color: Int? = null) {

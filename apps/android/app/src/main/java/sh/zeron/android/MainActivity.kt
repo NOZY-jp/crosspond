@@ -45,6 +45,7 @@ class MainActivity : ComponentActivity() {
                 cloud = extras?.getBoolean("cloud") == true,
                 wallpaper = extras?.getString("wallpaper"),
                 wallpaperEffect = extras?.getString("wallpaper-effect"),
+                activity = rig?.let { if (it.containsKey("activity")) it.getBoolean("activity") else null },
                 voicePreview = extras?.getBoolean("voice-preview") == true,
                 voiceStage = extras?.getBoolean("voice-stage") == true,
                 remoteVoice = extras?.getBoolean("remote-voice") == true,
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
                 edge = rig?.getString("edge"),
                 noRelayLayer = rig?.getBoolean("no-relay-layer") == true,
                 sendOnOpen = rig?.getString("send-on-open"),
+                hostDiscovery = rig?.getString("host-discovery"),
             ),
         )
         handleCallback(intent)

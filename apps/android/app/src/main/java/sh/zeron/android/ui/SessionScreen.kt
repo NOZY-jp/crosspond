@@ -137,7 +137,9 @@ fun SessionScreen(
     }
     val transcript = session.transcript
     val density = LocalDensity.current.density
+    val math by model.math.collectAsState()
     DisposableEffect(chatId, session) {
+        transcript.applyMath(model.math.value)
         transcript.engine.attach(core, chatId)
         // Agent visuals run their scripts from the chat's host.
         model.row(chatId)?.deviceId?.let { transcript.setVisualSource(core, it, maxOf(2f, density)) }
@@ -160,6 +162,7 @@ fun SessionScreen(
         }
     }
 
+    LaunchedEffect(math) { transcript.applyMath(math) }
     // Composer-facing state: re-pulled on this chat's events.
     var composer by remember(chatId) { mutableStateOf(handle.composer()) }
     val workspace by model.workspace.collectAsState()
@@ -184,6 +187,8 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<TextSheet?>(null) }
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
+    // The composer's draft outlives the panel that replaces it while the agent asks.
+    val draft = session.draft
     val actions = remember(chatId) {
         suspend fun load(ref: String): ImageBitmap? {
             val device = handle.composer().host.deviceId
@@ -211,10 +216,11 @@ fun SessionScreen(
             openSubagent = { doc, title, running -> onOpenSubagent(chatId, doc, title, running) },
             // An error card's "Log in": that agent's sign-in, started at once.
             act = { action -> if (action == "sign-in") signInTarget(model, chatId)?.let { onOpenAccounts(it, true) } },
+            // A message answered: the shared core takes the immutable snapshot a
+            // send attaches as `replyTo` (issue #138).
+            reply = { entryId -> runCatching { handle.replyTarget(entryId) }.getOrNull()?.let { draft.replyTarget = it } },
         )
     }
-    // The composer's draft outlives the panel that replaces it while the agent asks.
-    val draft = session.draft
     // Text handed to this chat (a terminal's output) lands after what's typed.
     DisposableEffect(chatId) {
         model.composerSinks[chatId] = { text ->
@@ -237,6 +243,12 @@ fun SessionScreen(
     val bot = remember(workspace, chatId) { model.botForChat(chatId) }
     val botActivity = rememberBotActivity(model, bot, chatId)
     val botStrip = botStripState(botActivity)
+    // Threads this bot started from the open chat ride the transcript as
+    // chips at their reply's foot (iOS `pushBotThreadsToTranscript`). The
+    // scoped list is empty for chats without one, so a switch never keeps a
+    // previous chat's chip.
+    val botThreads = botActivity?.threads.orEmpty()
+    LaunchedEffect(chatId, botThreads) { transcript.setBotThreads(botThreads) }
     val botOnline = bot?.let { b ->
         val device = workspace?.devices?.firstOrNull { it.id == b.deviceId }
         (device?.online ?: true) && connectivity?.state != ConnectivityState.OFFLINE

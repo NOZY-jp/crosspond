@@ -17,7 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.zeron_core.FileMatch
 import uniffi.zeron_core.OutgoingAttachment
-import uniffi.zeron_core.fileMentionLink
+import uniffi.zeron_core.ReplyTarget
 import java.io.ByteArrayOutputStream
 import java.util.UUID
 import kotlin.math.max
@@ -37,8 +37,10 @@ class StagedImage(val id: String, val name: String, val bytes: ByteArray, val th
 class ComposerModel(initial: String = "") {
     var value by mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
     val images = mutableStateListOf<StagedImage>()
-    /** `@name` shown in the composer → the file it stands for. */
-    private val tokens = LinkedHashMap<String, FileMatch>()
+    /** The message this draft answers (issue #3): the snapshot sent as `replyTo`. */
+    var replyTarget by mutableStateOf<ReplyTarget?>(null)
+    /** `@name` shown in the composer → the file or bot it stands for. */
+    private val mentions = MentionIndex()
 
     val text: String get() = value.text
     val hasContent: Boolean get() = value.text.isNotBlank() || images.isNotEmpty()
@@ -50,7 +52,8 @@ class ComposerModel(initial: String = "") {
     fun clear() {
         setText("")
         images.clear()
-        tokens.clear()
+        mentions.reset()
+        replyTarget = null
     }
 
     /** The `@query` being typed at the cursor: its start offset and query. */
@@ -71,28 +74,31 @@ class ComposerModel(initial: String = "") {
         return null
     }
 
-    /** Replace the `@query` with a token for `file` (parent folder on basename clashes). */
-    fun insertMention(file: FileMatch) {
+    /** Reserve the bot handles on offer so file tokens step around them. */
+    fun reserveBotHandles(handles: Iterable<String>) = mentions.reserve(handles)
+
+    /** Replace the `@query` with the candidate's token (files get a parent
+     * folder on basename clashes; bots keep their textual `@handle`). */
+    fun insertMention(candidate: MentionCandidate) {
         val (start, _) = activeQuery() ?: return
-        val parts = file.path.trim('/').split('/')
-        var token = "@" + (parts.lastOrNull() ?: file.path)
-        val existing = tokens[token]
-        if (existing != null && existing.path != file.path && parts.size > 1) token = "@" + parts.takeLast(2).joinToString("/")
-        tokens[token] = file
+        val token = when (candidate) {
+            is MentionCandidate.Bot -> mentions.tokenForBot(candidate.handle)
+            is MentionCandidate.File -> mentions.tokenFor(candidate.file)
+        }
         val t = value.text
         val cursor = value.selection.start
         val next = t.substring(0, start) + token + " " + t.substring(cursor)
         value = TextFieldValue(next, TextRange(start + token.length + 1))
     }
 
-    /** The text to send: live tokens become canonical `zeron-file:` links. */
-    fun encoded(): String {
-        var out = value.text
-        for ((token, file) in tokens.entries.sortedByDescending { it.key.length }) {
-            if (out.contains(token)) out = out.replace(token, fileMentionLink(file.path, file.isDir))
-        }
-        return out.trim()
-    }
+    fun insertMention(file: FileMatch) = insertMention(MentionCandidate.File(file))
+
+    /** The live file tokens present in the draft, for warning filtering. */
+    fun fileTokens(): List<String> = mentions.activeFileTokens(value.text)
+
+    /** The text to send: live file tokens become canonical `zeron-file:` links;
+     * bot tokens stay textual so the send's `MentionBots` can find them. */
+    fun encoded(): String = mentions.encode(value.text).trim()
 }
 
 object Staging {
