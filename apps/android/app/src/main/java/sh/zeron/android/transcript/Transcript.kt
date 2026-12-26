@@ -76,6 +76,8 @@ class TranscriptActions(
     val openSubagent: (docId: String, title: String, running: Boolean) -> Unit = { _, _, _ -> },
     /** An in-transcript button (`sign-in` on an error card). */
     val act: (String) -> Unit = {},
+    /** Reply to an entry: receives the entry id (iOS `onReply`); null disables Reply. */
+    val reply: ((String) -> Unit)? = null,
 )
 
 private const val OVERSCAN = 700f
@@ -302,12 +304,15 @@ private fun RowMenu(
     val density = LocalDensity.current
     val block = model.display.copyText
     val message = remember(frame, p.index) { frame.messageText(p.index) }
+    val entryId = remember(frame, p.index) { frame.entryId(p.index) }
     Box(Modifier.offset(with(density) { at.x.toDp() }, with(density) { at.y.toDp() })) {
         val selectable = message ?: block
+        val reply = actions.reply
         sh.zeron.android.ui.ActionMenu(
             true,
             dismiss,
             listOfNotNull(
+                if (reply != null && entryId != null && selectable.isNotEmpty()) sh.zeron.android.ui.MenuAction("Reply", ZIcons.Chat) { reply(entryId) } else null,
                 if (block.isNotEmpty()) sh.zeron.android.ui.MenuAction("Copy", ZIcons.Copy) { clipboard.setText(AnnotatedString(block)) } else null,
                 if (!message.isNullOrEmpty() && message != block) sh.zeron.android.ui.MenuAction("Copy message", ZIcons.Chat) { clipboard.setText(AnnotatedString(message)) } else null,
                 if (selectable.isNotEmpty()) sh.zeron.android.ui.MenuAction("Select text", ZIcons.Text) { actions.showText("Select text", selectable, false) } else null,

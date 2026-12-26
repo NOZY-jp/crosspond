@@ -177,6 +177,8 @@ fun SessionScreen(
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf<TextSheet?>(null) }
     var viewing by remember { mutableStateOf<ImageBitmap?>(null) }
+    // The composer's draft outlives the panel that replaces it while the agent asks.
+    val draft = remember(chatId) { ComposerModel(model.drafts.load(chatId)) }
     val actions = remember(chatId) {
         suspend fun load(ref: String): ImageBitmap? {
             val device = handle.composer().host.deviceId
@@ -204,10 +206,11 @@ fun SessionScreen(
             openSubagent = { doc, title, running -> onOpenSubagent(chatId, doc, title, running) },
             // An error card's "Log in": that agent's sign-in, started at once.
             act = { action -> if (action == "sign-in") signInTarget(model, chatId)?.let { onOpenAccounts(it, true) } },
+            // A message answered: the shared core takes the immutable snapshot a
+            // send attaches as `replyTo` (issue #138).
+            reply = { entryId -> runCatching { handle.replyTarget(entryId) }.getOrNull()?.let { draft.replyTarget = it } },
         )
     }
-    // The composer's draft outlives the panel that replaces it while the agent asks.
-    val draft = remember(chatId) { ComposerModel(model.drafts.load(chatId)) }
     // Text handed to this chat (a terminal's output) lands after what's typed.
     DisposableEffect(chatId) {
         model.composerSinks[chatId] = { text ->

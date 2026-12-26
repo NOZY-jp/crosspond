@@ -179,6 +179,11 @@ fun Composer(
     SessionModelPicker(client, c, row, picker, onDismiss = { picker = false })
     val focus = remember { FocusRequester() }
     var error by remember { mutableStateOf<String?>(null) }
+    // Choosing Reply in the transcript puts the caret in the draft (iOS
+    // `composer.becomeFirstResponder`).
+    LaunchedEffect(draft.replyTarget?.id) {
+        if (draft.replyTarget != null) focus.requestFocus()
+    }
     // Steer is the built-in default (ADR 0075 / #482). The core resolves the
     // chat's bot row over the host's setting over that default (#494); the
     // person's pick in the chip persists through the shared host API and wins
@@ -256,6 +261,9 @@ fun Composer(
     fun beginEdit(id: String) {
         if (editPending) return
         editPending = true
+        // A reply staged for a new message has nothing to do with a queued
+        // one being edited; it would ride the wrong text.
+        draft.replyTarget = null
         scope.launch {
             try {
                 if (editingId != null) {
@@ -296,6 +304,12 @@ fun Composer(
             restoreStash()
             return
         }
+        // A reply rides a fresh run only: Queue and Steer refuse it in the
+        // core (upstream #597). Keep the draft and quote, and say why.
+        replyBusyNotice(draft.replyTarget != null, running)?.let {
+            error = it
+            return
+        }
         if (!beforeSend()) return
         val body = draft.encoded()
         try {
@@ -309,8 +323,7 @@ fun Composer(
                     draft.images.map { it.outgoing },
                     null,
                     if (running && effective == Delivery.Steer) BusyPolicy.STEER else BusyPolicy.QUEUE,
-                    // (Answering an entry is iOS-only for now: Android sends a fresh turn.)
-                    null,
+                    draft.replyTarget,
                 ),
             )
             model.noteDeliveryActivity()
@@ -362,6 +375,9 @@ fun Composer(
                 finishEdit(null)
                 restoreStash()
             })
+        }
+        draft.replyTarget?.let { target ->
+            ReplyStrip(target, onCancel = { draft.replyTarget = null }, modifier = Modifier.padding(bottom = 6.dp))
         }
         ComposerSurface(
             model = draft,
