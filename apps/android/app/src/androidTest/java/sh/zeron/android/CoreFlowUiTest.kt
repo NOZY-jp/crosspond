@@ -30,12 +30,11 @@ class CoreFlowUiTest {
             compose.waitForText("Clean up ~/Downloads")
             compose.waitForComposer()
 
-            compose.composerField().performTextInput("hello from ui test")
-            compose.waitForDescription("Send")
-            compose.onNodeWithContentDescription("Send").performClick()
+            compose.typeInComposer("hello from ui test")
+            compose.clickSend()
 
             compose.waitUntil(timeoutMillis = 20_000) { compose.editableText().isEmpty() }
-            awaitSessionTranscript(appModel(), "chat-home", "the sent message") { frame ->
+            compose.awaitSessionTranscript(appModel(), "chat-home", "the sent message") { frame ->
                 frame.plainText().contains("hello from ui test")
             }
         }
@@ -53,6 +52,7 @@ class CoreFlowUiTest {
             compose.waitForText("1 results")
 
             compose.onNodeWithText("Wrangler deploy hygiene").performClick()
+            compose.waitForTextGone("Sessions, projects, branches")
             compose.waitForText("Wrangler deploy hygiene")
             compose.waitForComposer()
         }

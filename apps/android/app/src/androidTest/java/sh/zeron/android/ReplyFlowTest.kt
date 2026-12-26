@@ -8,7 +8,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.longClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -29,7 +28,7 @@ class ReplyFlowTest {
     private fun stageReplyOnDeploy() {
         compose.waitForText("Wrangler deploy hygiene")
         compose.waitForComposer()
-        awaitSessionTranscript(appModel(), "chat-deploy", "the prompt row") { frame ->
+        compose.awaitSessionTranscript(appModel(), "chat-deploy", "the prompt row") { frame ->
             frame.plainText().contains("Audit the wrangler config")
         }
 
@@ -62,13 +61,13 @@ class ReplyFlowTest {
     fun a_staged_reply_is_sent_with_its_quote() {
         launchDemo(route = "chat:chat-deploy").use {
             stageReplyOnDeploy()
-            compose.composerField().performTextInput("answer in thread")
-            compose.onNodeWithContentDescription("Send").performClick()
+            compose.typeInComposer("answer in thread")
+            compose.clickSend()
 
             compose.waitUntil(timeoutMillis = 20_000) {
                 !compose.hasText("REPLYING TO", substring = true)
             }
-            awaitSessionTranscript(appModel(), "chat-deploy", "the reply with its quote") { frame ->
+            compose.awaitSessionTranscript(appModel(), "chat-deploy", "the reply with its quote") { frame ->
                 frame.plainText().contains("answer in thread")
             }
         }

@@ -27,7 +27,7 @@ class FoldableContinuityTest {
             compose.waitForComposer()
 
             // Wait for the demo transcript to lay out past a viewport so scrolling is meaningful.
-            awaitMain("chat-veil transcript is loaded and scrollable") {
+            compose.awaitCondition("chat-veil transcript is loaded and scrollable") {
                 val ui = retainedSessionUi(appModel(), "chat-veil")
                 val frame = ui?.transcript?.frame
                 frame != null &&
@@ -40,12 +40,12 @@ class FoldableContinuityTest {
             // Scroll away from the tail (finger down moves the viewport up).
             val initialOffset = onMain { before!!.transcript.offset }
             compose.swipeTranscript(down = true)
-            awaitMain("transcript scrolled away from the tail") {
+            compose.awaitCondition("transcript scrolled away from the tail") {
                 val ui = retainedSessionUi(appModel(), "chat-veil")
                 ui != null && ui.transcript.offset < initialOffset - 1f
             }
             compose.composerField().performTextInput("fold-draft-11")
-            awaitMain("the draft reached the retained composer") {
+            compose.awaitCondition("the draft reached the retained composer") {
                 retainedSessionUi(appModel(), "chat-veil")?.draft?.text == "fold-draft-11"
             }
             val savedOffset = onMain { retainedSessionUi(appModel(), "chat-veil")!!.transcript.offset }
@@ -54,7 +54,7 @@ class FoldableContinuityTest {
 
             compose.waitForText("Streaming veil on transcript rows")
             compose.waitForComposer()
-            awaitMain("the draft survived recreation") {
+            compose.awaitCondition("the draft survived recreation") {
                 retainedSessionUi(appModel(), "chat-veil")?.draft?.text == "fold-draft-11"
             }
             compose.waitUntil(timeoutMillis = 20_000) {

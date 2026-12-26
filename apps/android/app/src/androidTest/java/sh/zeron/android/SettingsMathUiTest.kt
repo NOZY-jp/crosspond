@@ -48,7 +48,7 @@ class SettingsMathUiTest {
             compose.onNodeWithText("135%").performClick()
             compose.waitForText("135% of the text around it")
 
-            awaitMain("math settings persisted") {
+            compose.awaitCondition("math settings persisted") {
                 val math = appModel().math.value
                 math.render &&
                     math.face == uniffi.zeron_core.MathFace.STIX_TWO &&

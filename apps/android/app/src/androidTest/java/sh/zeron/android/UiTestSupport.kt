@@ -1,7 +1,6 @@
 package sh.zeron.android
 
 import android.content.Intent
-import android.os.SystemClock
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.hasClickAction
@@ -13,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.longClick
@@ -46,13 +46,12 @@ fun <T> onMain(block: () -> T): T {
     return result as T
 }
 
-/** Poll a main-thread condition without sleeping on a Compose clock. */
-fun awaitMain(what: String, timeoutMillis: Long = 20_000, predicate: () -> Boolean) {
-    val deadline = SystemClock.uptimeMillis() + timeoutMillis
-    while (true) {
-        if (onMain(predicate)) return
-        if (SystemClock.uptimeMillis() >= deadline) throw AssertionError("Timed out waiting for $what")
-        SystemClock.sleep(50)
+/** Wait for a main-thread condition while pumping the Compose test scheduler. */
+fun ComposeTestRule.awaitCondition(what: String, timeoutMillis: Long = 20_000, predicate: () -> Boolean) {
+    try {
+        waitUntil(timeoutMillis = timeoutMillis) { onMain(predicate) }
+    } catch (e: androidx.compose.ui.test.ComposeTimeoutException) {
+        throw AssertionError("Timed out waiting for $what", e)
     }
 }
 
@@ -209,6 +208,23 @@ fun ComposeTestRule.clickBottomMostText(text: String, substring: Boolean = false
 fun ComposeTestRule.composerField(): androidx.compose.ui.test.SemanticsNodeInteraction =
     onNode(hasSetTextAction())
 
+/** Enter text and wait until the composer's state has actually settled on it. */
+fun ComposeTestRule.typeInComposer(text: String) {
+    composerField().performTextInput(text)
+    waitUntil(timeoutMillis = 10_000) { editableText() == text }
+    waitForIdle()
+}
+
+/** Click Send once the action button has recomposed to its enabled state. */
+fun ComposeTestRule.clickSend() {
+    waitUntil(timeoutMillis = 10_000) {
+        val buttons = onAllNodesWithContentDescription("Send").fetchSemanticsNodes()
+        buttons.any { !it.config.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled) }
+    }
+    waitForIdle()
+    onNodeWithContentDescription("Send").performClick()
+}
+
 /** Tap the extended "New session" FAB (Material3 clears its text semantics). */
 fun ComposeTestRule.clickNewSessionFab() {
     val root = onRoot().fetchSemanticsNode().boundsInRoot
@@ -245,14 +261,14 @@ fun retainedSessionUi(model: AppModel, chatId: String): SessionUi? = try {
     null
 }
 
-fun awaitSessionTranscript(
+fun ComposeTestRule.awaitSessionTranscript(
     model: AppModel,
     chatId: String,
     what: String,
     timeoutMillis: Long = 20_000,
     predicate: (uniffi.zeron_core.LayoutFrame) -> Boolean,
 ) {
-    awaitMain("transcript of $chatId ($what)", timeoutMillis) {
+    awaitCondition("transcript of $chatId ($what)", timeoutMillis) {
         val frame = retainedSessionUi(model, chatId)?.transcript?.frame
         frame != null && frame.rowCount() > 0u && predicate(frame)
     }

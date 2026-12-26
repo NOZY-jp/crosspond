@@ -35,7 +35,7 @@ class ActivityFlowTest {
             openMenu()
             compose.waitForText("Activity")
             compose.onNodeWithText("Activity").performClick()
-            awaitMain("activity turned on from the menu") { appModel().activityOn.value }
+            compose.awaitCondition("activity turned on from the menu") { appModel().activityOn.value }
 
             // The one Activity list and its shelves replace the ordinary groups.
             compose.scrollUntilText("Activity")
@@ -47,7 +47,7 @@ class ActivityFlowTest {
             // With Activity on the section header also says Activity; the menu item is last.
             val activities = compose.onAllNodesWithText("Activity")
             activities[activities.fetchSemanticsNodes().size - 1].performClick()
-            awaitMain("activity turned off from the menu") { !appModel().activityOn.value }
+            compose.awaitCondition("activity turned off from the menu") { !appModel().activityOn.value }
             compose.scrollToTop()
             compose.scrollUntilText("Chats")
             assertFalse(compose.hasText("Activity"))
@@ -86,7 +86,7 @@ class ActivityFlowTest {
             compose.waitForText("In 1 Hour")
             compose.onNodeWithText("In 1 Hour").performClick()
 
-            awaitMain("chat-deploy is asleep") {
+            compose.awaitCondition("chat-deploy is asleep") {
                 appModel().row("chat-deploy")?.sleepUntilMs != null
             }
             compose.waitForTextGone("Wrangler deploy hygiene")
@@ -98,7 +98,7 @@ class ActivityFlowTest {
             compose.longClickText("Wrangler deploy hygiene")
             compose.waitForText("Wake")
             compose.onNodeWithText("Wake").performClick()
-            awaitMain("chat-deploy is awake") {
+            compose.awaitCondition("chat-deploy is awake") {
                 appModel().row("chat-deploy")?.sleepUntilMs == null
             }
         }
@@ -117,7 +117,7 @@ class ActivityFlowTest {
             compose.waitForText("Stop Waiting")
             compose.onNodeWithText("Stop Waiting").performClick()
 
-            awaitMain("chat-ios-keyboard stops waiting") {
+            compose.awaitCondition("chat-ios-keyboard stops waiting") {
                 val row = appModel().row("chat-ios-keyboard")
                 row != null && !row.waitsOnProcess && row.waitingOn.isEmpty()
             }
@@ -135,16 +135,16 @@ class ActivityFlowTest {
             compose.waitForText("Activity sidebar")
 
             compose.onNodeWithText("Activity sidebar").performClick()
-            awaitMain("activity turned on from the sheet") { appModel().activityOn.value }
+            compose.awaitCondition("activity turned on from the sheet") { appModel().activityOn.value }
 
             compose.onNodeWithText("Archive idle chats").performClick()
             compose.waitForText("After 7 Days")
             compose.onNodeWithText("After 7 Days").performClick()
-            awaitMain("archive after 7 days") { appModel().activityArchiveAfter.value == 7 }
+            compose.awaitCondition("archive after 7 days") { appModel().activityArchiveAfter.value == 7 }
             compose.waitForText("After 7 Days")
 
             compose.onNodeWithText("Activity sidebar").performClick()
-            awaitMain("activity turned off from the sheet") { !appModel().activityOn.value }
+            compose.awaitCondition("activity turned off from the sheet") { !appModel().activityOn.value }
         }
     }
 }

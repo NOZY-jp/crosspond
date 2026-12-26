@@ -30,7 +30,7 @@ class BotThreadChipsTest {
 
             // The demo's Atlas turns answer turn-atlas-0/1/2, matching the host
             // thread ledger; each chip carries the child chat's zeron-chat link.
-            awaitSessionTranscript(appModel(), "chat-atlas", "all three thread chips") { frame ->
+            compose.awaitSessionTranscript(appModel(), "chat-atlas", "all three thread chips") { frame ->
                 val rows = (0u until frame.rowCount()).mapNotNull { frame.display(it) }
                 val urls = rows.flatMap { row -> row.links.map { it.url } }
                 rows.any { it.text.contains("Earlier row audit") } &&
@@ -40,23 +40,46 @@ class BotThreadChipsTest {
                     urls.any { it.contains("chat-atlas-sweep") }
             }
 
-            // Tap the waiting chip's link in canvas coordinates and open its child chat.
-            val target = findTranscriptLink(
-                appModel(),
-                "chat-atlas",
-                "Regression sweep for the home tree",
-                "chat-atlas-sweep",
-            )
-            assertNotNull("thread chip link", target)
-            val density = app().resources.displayMetrics.density
-            val top = compose.transcriptTopPx()
-            val x = (target!!.linkX + target.linkW / 2f) * density
-            val y = top + (target.rowY - target.offset + target.linkY + target.linkH / 2f) * density
-            compose.onRoot().performTouchInput { click(Offset(x, y)) }
+            // The composer sets the bottom inset after its first layout, so let
+            // the follow spring settle before converting chip geometry to screen
+            // coordinates.
+            compose.awaitCondition("chat-atlas transcript settled at its tail") {
+                val tx = retainedSessionUi(appModel(), "chat-atlas")?.transcript ?: return@awaitCondition false
+                tx.following && kotlin.math.abs(tx.offset - tx.maxOffset) < 1f
+            }
+
+            // Tap the waiting chip's link in canvas coordinates and open its
+            // child chat. Verify the retained child session appears (re-clicking
+            // if the moving transcript swallowed the first tap).
+            var opened = false
+            for (attempt in 0 until 3) {
+                val target = findTranscriptLink(
+                    appModel(),
+                    "chat-atlas",
+                    "Regression sweep for the home tree",
+                    "chat-atlas-sweep",
+                )
+                assertNotNull("thread chip link", target)
+                val density = app().resources.displayMetrics.density
+                val top = compose.transcriptTopPx()
+                val x = (target!!.linkX + target.linkW / 2f) * density
+                val y = top + (target.rowY - target.offset + target.linkY + target.linkH / 2f) * density
+                compose.onRoot().performTouchInput { click(Offset(x, y)) }
+                try {
+                    compose.awaitCondition("the child chat opened", timeoutMillis = 4_000) {
+                        retainedSessionUi(appModel(), "chat-atlas-sweep") != null
+                    }
+                    opened = true
+                    break
+                } catch (_: AssertionError) {
+                    // Try the freshly laid-out link position once more.
+                }
+            }
+            assertTrue("tapping the thread chip opens chat-atlas-sweep (after $opened)", opened)
 
             compose.waitForText("Regression sweep for the home tree")
             compose.waitForComposer()
-            awaitSessionTranscript(appModel(), "chat-atlas-sweep", "the child chat transcript") { frame ->
+            compose.awaitSessionTranscript(appModel(), "chat-atlas-sweep", "the child chat transcript") { frame ->
                 val rows = (0u until frame.rowCount()).mapNotNull { frame.display(it) }
                 rows.none { row ->
                     row.text.contains("Earlier row audit") ||
