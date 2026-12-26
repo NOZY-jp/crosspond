@@ -209,6 +209,11 @@ class AppModel(private val app: Application) {
     /** Unsent composer text per chat (and the new-session page), kept across launches. */
     val drafts = Drafts(app)
 
+    /** Transcript viewport + composer draft per chat, retained across fold/unfold and configuration changes. */
+    val sessionUi = sh.zeron.android.ui.SessionUiStore<sh.zeron.android.ui.SessionUi>(
+        onClose = { it.transcript.close() },
+    )
+
     /**
      * Home Activity (iOS `ActivityList` / desktop Activity): one list of the
      * chats that need you, with Working, Asleep and Archived shelves folded
@@ -499,6 +504,7 @@ class AppModel(private val app: Application) {
     /** Stop the client and the pieces that ride on it before another identity claims the store. */
     private fun stopLiveClient() {
         voice.stop()
+        sessionUi.clear()
         terminals.signOut()
         endDeliveryHold()
         push.signingOut(_client.value)
@@ -648,6 +654,7 @@ class AppModel(private val app: Application) {
     /** Drop the client and everything that rode on it. */
     private fun signOutLocally(forget: Boolean) {
         voice.stop()
+        sessionUi.clear()
         val wasDemo = isDemo
         endDeliveryHold()
         lastDeliveryActivity = 0L

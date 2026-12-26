@@ -1,5 +1,8 @@
 package sh.zeron.android.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -46,6 +49,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +67,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
@@ -72,6 +78,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import androidx.window.layout.FoldingFeature
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import kotlinx.coroutines.launch
 import sh.zeron.android.core.AppModel
 import sh.zeron.android.design.ZIcon
@@ -189,10 +198,51 @@ object Routes {
         "bot-info/${Uri.encode(botId)}" + (chatId?.let { "?chat=${Uri.encode(it)}" } ?: "")
 }
 
+/** The window's folding feature/hinge from Jetpack WindowInfoTracker, in window dp. */
+@Composable
+private fun rememberFoldingHinge(): FoldingHinge? {
+    val context = LocalContext.current
+    val density = LocalDensity.current.density
+    val activity = remember(context) {
+        var c: Context? = context
+        while (c is ContextWrapper && c !is Activity) c = c.baseContext
+        c as? Activity
+    }
+    val tracker = remember(context) { WindowInfoTracker.getOrCreate(context) }
+    val layout by produceState<WindowLayoutInfo?>(null, tracker, activity) {
+        val host = activity ?: return@produceState
+        tracker.windowLayoutInfo(host).collect { value = it }
+    }
+    return remember(layout, density) {
+        val features = layout?.displayFeatures?.filterIsInstance<FoldingFeature>().orEmpty()
+        val feature = features.firstOrNull { it.isSeparating || it.state == FoldingFeature.State.HALF_OPENED }
+            ?: features.firstOrNull()
+        if (feature == null) {
+            null
+        } else {
+            val bounds = feature.bounds
+            val axis = if (feature.orientation == FoldingFeature.Orientation.VERTICAL) HingeAxis.Vertical else HingeAxis.Horizontal
+            val spans = if (axis == HingeAxis.Vertical) bounds.height() > 0 else bounds.width() > 0
+            if (!spans) {
+                null
+            } else {
+                FoldingHinge(
+                    left = minOf(bounds.left, bounds.right) / density,
+                    top = minOf(bounds.top, bounds.bottom) / density,
+                    right = maxOf(bounds.left, bounds.right) / density,
+                    bottom = maxOf(bounds.top, bounds.bottom) / density,
+                    axis = axis,
+                    separating = feature.isSeparating || feature.state == FoldingFeature.State.HALF_OPENED,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun MainNav(model: AppModel) {
     val nav = rememberNavController()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     // Large screens (tablets, unfolded foldables): sessions beside the open chat.
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
     // (Width alone would split a phone turned sideways.)
@@ -200,7 +250,10 @@ private fun MainNav(model: AppModel) {
     val wide = maxWidth >= 700.dp && maxHeight >= 480.dp
     val roomy = maxWidth >= 1100.dp
     val sidebarWidth = if (maxWidth < 1000.dp) 320.dp else 380.dp
-    val shell = remember { TabletShellState() }
+    val windowWidth = maxWidth
+    val windowHeight = maxHeight
+    val hinge = rememberFoldingHinge()
+    val shell = rememberSaveable(saver = TabletShellState.Saver) { TabletShellState() }
     val open: (String) -> Unit = { id -> if (wide) { shell.settings = null; shell.select(id) } else nav.navigate(Routes.chat(id)) }
     // Notification taps open the chat once the shell is up (a tap that launched
     // the app waits until here; one while open goes straight through).
@@ -335,6 +388,9 @@ private fun MainNav(model: AppModel) {
                     model,
                     shell,
                     roomy = roomy,
+                    windowWidth = windowWidth,
+                    windowHeight = windowHeight,
+                    hinge = hinge,
                     // About a phone's width; narrower windows hold it at its minimum.
                     sidebarWidth = sidebarWidth,
                     sidebar = {
